@@ -1,5 +1,5 @@
 SHELL := bash
-BINARY_NAME := graft
+
 
 .DEFAULT_GOAL := help
 
@@ -9,18 +9,18 @@ BINARY_NAME := graft
 help:
 	@echo "Available targets:"
 	@echo "  all    - Clean, format, lint, test, and build"
-	@echo "  build  - Build binary"
+	@echo "  build  - Build packages"
 	@echo "  test   - Run all tests"
 	@echo "  lint   - Run code linters and format checks"
 	@echo "  fmt    - Format code"
-	@echo "  clean  - Remove binaries and temporary files"
+	@echo "  clean  - Clean build cache"
 
 all: clean fmt lint test build
 
 build: _check-go
 	@echo "[Building] Compiling project..."
-	@go build -o $(BINARY_NAME)
-	@echo "[Success] Binary built: $(BINARY_NAME)"
+	@go build ./...
+	@echo "[Success] Build OK"
 
 test: _check-go
 	@echo "[Testing] Running all tests..."
@@ -37,7 +37,7 @@ fmt: _check-go
 clean:
 	@echo "[Cleaning] Removing binaries and temporary files..."
 	-@go clean 2>/dev/null || true
-	-@rm -f $(BINARY_NAME) 2>/dev/null || true
+	
 	@echo "[Success] Cleaned binaries"
 
 _check-go:

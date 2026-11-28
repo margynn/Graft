@@ -2,16 +2,19 @@ version: "2"
 issues:
   max-same-issues: 50
 formatters:
+  exclusions:
+    paths:
+      - legacy
   enable:
     - gofumpt
     - goimports
     - golines
   settings:
     gofumpt:
-      module-path: graft
+      module-path: github.com/margynn/graft
     goimports:
       local-prefixes:
-        - graft
+        - github.com/margynn/graft
     golines:
       max-len: 100
       shorten-comments: true
@@ -159,7 +162,7 @@ linters:
     exhaustruct:
       include:
         - .+\.Test
-        - graft.*
+        - github.com/margynn/graft.*
       exclude:
         - .+/cobra\.Command$
     gocognit:
@@ -197,7 +200,7 @@ linters:
         - unnecessaryBlock
     wrapcheck:
       ignore-package-globs:
-        - graft/pkg/*
+        - github.com/margynn/graft/*
         - github.com/spf13/cobra
         - github.com/spf13/pflag
       ignore-sigs:
@@ -225,6 +228,8 @@ linters:
       strict: true
   exclusions:
     generated: lax
+    paths:
+      - legacy
     presets:
       - comments
       - common-false-positives
