@@ -2,9 +2,9 @@ package graft
 
 // HardState is the state that must be persisted before sending messages.
 type HardState struct {
-	Term   uint64
-	Vote   uint64
-	Commit uint64
+	Term   Term
+	Vote   NodeID
+	Commit Index
 }
 
 // Ready is the batch of work the caller must perform, in order:
