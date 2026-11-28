@@ -3,7 +3,7 @@ SHELL := bash
 
 .DEFAULT_GOAL := help
 
-.PHONY: help all build test lint fmt clean _check-go _mod-tidy _vet _golangci-lint
+.PHONY: help all build test cover fuzz lint fmt clean _check-go _mod-tidy _vet _golangci-lint
 
 # Show available targets
 help:
@@ -11,6 +11,8 @@ help:
 	@echo "  all    - Clean, format, lint, test, and build"
 	@echo "  build  - Build packages"
 	@echo "  test   - Run all tests"
+	@echo "  cover  - Run tests with coverage report"
+	@echo "  fuzz   - Run fuzz tests (FUZZTIME=30s)"
 	@echo "  lint   - Run code linters and format checks"
 	@echo "  fmt    - Format code"
 	@echo "  clean  - Clean build cache"
@@ -27,6 +29,20 @@ test: _check-go
 	@go test -race ./...
 	@echo "[Success] Tests completed successfully"
 
+cover: _check-go
+	@echo "[Testing] Running tests with coverage..."
+	@go test -race -coverprofile=coverage.out $$(go list ./... | grep -v /legacy/)
+	@go tool cover -func=coverage.out | tail -1
+
+FUZZTIME ?= 30s
+fuzz: _check-go
+	@echo "[Fuzzing] Running fuzz tests ($(FUZZTIME) each)..."
+	@for pkg in $$(go list ./... | grep -v /legacy/); do \
+		for f in $$(go test -list '^Fuzz' $$pkg 2>/dev/null | grep '^Fuzz'); do \
+			go test -run=^$$ -fuzz=^$$f$$ -fuzztime=$(FUZZTIME) $$pkg || exit 1; \
+		done; \
+	done
+
 lint: _check-go _mod-tidy _vet _golangci-lint
 
 fmt: _check-go
@@ -37,6 +53,7 @@ fmt: _check-go
 clean:
 	@echo "[Cleaning] Removing binaries and temporary files..."
 	-@go clean 2>/dev/null || true
+	-@rm -f coverage.out
 	
 	@echo "[Success] Cleaned binaries"
 

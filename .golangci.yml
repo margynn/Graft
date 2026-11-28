@@ -2,9 +2,6 @@ version: "2"
 issues:
   max-same-issues: 50
 formatters:
-  exclusions:
-    paths:
-      - legacy
   enable:
     - gofumpt
     - goimports
@@ -18,174 +15,89 @@ formatters:
     golines:
       max-len: 100
       shorten-comments: true
-      reformat-tags: false
-      chain-split-dots: false
+  exclusions:
+    paths:
+      - legacy
 linters:
   default: none
   enable:
-    # --- Bug / correctness ---
-    - asasalint # pass []any as any in variadic
+    # --- Correctness ---
+    - asasalint # []any passed as any in variadic
     - bidichk # dangerous unicode sequences
-    - bodyclose # HTTP response body closed
-    - canonicalheader # canonical net/http header keys
-    - contextcheck # non-inherited context
     - copyloopvar # loop variable copy
     - durationcheck # two durations multiplied
     - errcheck # unchecked errors
-    - errchkjson # types passed to json encoding
-    - errorlint # error wrapping scheme (Go 1.13+)
+    - errorlint # error wrapping (errors.Is/As)
     - exhaustive # exhaustive enum switches
-    - exptostd # x/exp → stdlib replacements
-    - fatcontext # nested contexts in loops
     - govet # suspicious constructs
-    - makezero # slice declarations with non-zero length
-    - musttag # enforce tags in (un)marshaled structs
-    - nilerr # nil return when err != nil
-    - nilnesserr # err != nil check returns different nil error
-    - noctx # missing context.Context
-    - protogetter # proto field reads via getters
+    - makezero # slice declared with non-zero length then appended
+    - nilerr # nil returned when err != nil
+    - nilnesserr # err != nil check returns a different nil error
     - reassign # package variable reassignment
-    - rowserrcheck # Rows.Err checked
-    - spancheck # OpenTelemetry span mistakes
-    - sqlclosecheck # sql.Rows/Stmt closed
     - staticcheck # comprehensive static analysis
-    - unconvert # unnecessary type conversions
+    - unconvert # unnecessary conversions
     - unused # unused code
     - wastedassign # wasted assignments
-    - unqueryvet # SQL-specific; no SQL in this package
-    # --- Style / consistency ---
-    - asciicheck # non-ASCII in identifiers
-    - containedctx # context.Context in structs
+    # --- Style ---
+    - asciicheck # non-ASCII identifiers
     - decorder # declaration order
-    - dupword # duplicate words in source
-    - embeddedstructfieldcheck # embedded types at top of struct
+    - dupword # duplicate words
     - errname # sentinel error / error type naming
     - gochecknoinits # no init functions
     - gocheckcompilerdirectives # valid //go: directives
     - gochecksumtype # exhaustive sum types
     - gocritic # bugs, perf, style
-    - godot # comments end in a period.
-    - godox # flag TODO/FIXME/BUG
-    - goprintffuncname # printf-like func named with -f
-    - gosmopolitan # i18n anti-patterns
-    - grouper # expression group analysis
-    - iface # interface misuse / pollution
-    - importas # consistent import aliases
-    - inamedparam # unnamed interface method params
+    - godot # comments end with a period
+    - godox # TODO/FIXME
+    - iface # interface pollution
+    - inamedparam # named interface method params
     - ineffassign # ineffectual assignments
-    - interfacebloat # too many methods in interface
-    - intrange # integer range in for loops
-    - iotamixing # iota mixed with non-iota in const
-    - mirror # wrong bytes/strings mirror patterns
-    - misspell # commonly misspelled English words
-    - nakedret # naked returns in long functions
-    - nilnil # simultaneous nil error + invalid value
-    - nosprintfhostport # Sprintf misuse for host:port
-    - perfsprint # faster alternatives to fmt.Sprintf
-    - predeclared # shadowing predeclared identifiers
-    - promlinter # Prometheus metric naming
-    - sloglint # consistent slog usage
-    - tagalign # struct tag alignment
-    - usestdlibvars # stdlib vars/constants
+    - interfacebloat # too many interface methods
+    - intrange # integer range loops
+    - iotamixing # iota mixed with non-iota
+    - misspell # misspelled English words
+    - modernize # modern Go idioms
+    - nakedret # naked returns
+    - nilnil # nil error with nil value
+    - predeclared # shadowed predeclared identifiers
+    - recvcheck # receiver type consistency
     - whitespace # unnecessary newlines
     # --- Complexity ---
-    - cyclop # cyclomatic complexity (package-level)
-    - gocyclo # cyclomatic complexity (function-level)
-    - gocognit # cognitive complexity
-    - maintidx # maintainability index
+    - cyclop
+    - gocognit
+    - gocyclo
+    - maintidx
+    - nestif
     # --- Performance ---
-    - prealloc # slice pre-allocation
-    # --- Testing ---
-    - testableexamples # testable examples
-    - testifylint # testify usage
-    - testpackage # separate _test package
-    - tparallel # t.Parallel() usage
-    - paralleltest # missing t.Parallel()
-    - usetesting # testing package usage
-    # --- Lines ---
-    - loggercheck # logger key-value pairs
-    # --- Module ---
-    - goheader # file header pattern
+    - prealloc
+    # --- Tests ---
+    - paralleltest
+    - testableexamples
+    - testpackage
+    - thelper
+    - tparallel
+    - usetesting
     # --- Misc ---
-    - depguard # import allow/blocklist
-    - modernize # suggest modern Go idioms
-    - zerologlint # zerolog dispatch check
-    - dupl # duplicate code fragments
-    - gosec # security problems (G115 excluded globally: see settings.gosec below)
+    - depguard # forbid unsafe
+    - dupl # duplicated code
+    - gosec # security
     - lll # long lines
-    - nestif # deeply nested ifs
     - nolintlint # ill-formed nolint directives
-    - recvcheck # receiver type consistency
-    - thelper # test helpers call t.Helper()
-    - wrapcheck # errors from external packages must be wrapped
-    # Disabled linters: intentionally excluded because they conflict with this codebase's
-    # ABI literals, algorithmic code, or current repository conventions.
-    # Keep this list separate from enabled linters so adding a linter is a conscious choice.
-    # - dogsled          # too many blank identifiers; not a project convention
-    # - err113           # requires wrapping every sentinel error; too strict for this codebase
-    # - forcetypeassert  # unchecked type assertions used intentionally in dispatch code
-    # - funcorder        # no strong function-order convention in this codebase
-    # - goconst          # ABI method names and wire-format map keys are clearer as literals
-    # - gomoddirectives  # monorepo root go.mod has replacements we don't control
-    # - mnd              # magic number detection too strict for ABI/gas constants
-    # - revive           # overlaps staticcheck/gocritic; default ruleset too strict for this API
-    # - unparam          # unused function parameters; auto-fix corrupts code
+    - wrapcheck # wrap errors from external packages
   settings:
     cyclop:
       max-complexity: 25
       package-average: 10
-    gosec:
-      excludes:
-        # G115 (int overflow conversion) fires on every narrowing cast involving on-chain
-        # integers (block timestamps, fee bps, tick spacing, nonces, gas, bitpacked token/pool
-        # IDs). Every call site in this codebase is already domain-bounded (chain-enforced
-        # ranges, bounds checks right above the cast, or structural wire-format limits), so
-        # per-site //nolint comments were pure repetition with no real signal. Real integer
-        # overflow bugs are still caught by tests and code review of the bounds themselves.
-        # G402 (TLS InsecureSkipVerify) and G404 (weak RNG) remain enabled and are justified
-        # individually at their two and two call sites respectively.
-        - G115
     depguard:
       rules:
         no-unsafe:
           deny:
             - pkg: unsafe
-              desc: "unsafe is forbidden in this package"
+              desc: unsafe is forbidden
     exhaustive:
-      check:
-        - switch
-        - mapliteral
       default-signifies-exhaustive: true
-    errcheck:
-      check-type-assertions: false
-      check-blank: false
-    exhaustruct:
-      include:
-        - .+\.Test
-        - github.com/margynn/graft.*
-      exclude:
-        - .+/cobra\.Command$
     gocognit:
       min-complexity: 50
-    govet:
-      enable-all: true
-      disable:
-        - fieldalignment # too strict
-      settings:
-        shadow:
-          strict: true
-    interfacebloat:
-      max: 20
-    ireturn:
-      allow:
-        - anon
-        - generic
-        - error
-    nakedret:
-      max-func-lines: 0
-    nolintlint:
-      require-explanation: false
-      require-specific: false
     gocritic:
       enabled-tags:
         - diagnostic
@@ -194,38 +106,25 @@ linters:
         - experimental
         - opinionated
       disabled-checks:
-        - commentedOutCode
-        - whyNoLint
         - unnamedResult
-        - unnecessaryBlock
-    wrapcheck:
-      ignore-package-globs:
-        - github.com/margynn/graft/*
-        - github.com/spf13/cobra
-        - github.com/spf13/pflag
-      ignore-sigs:
-        - .RowsAffected()
-        - .Err(
-        - .Wait()
-        - .ErrorOrNil()
-        - .DecodeCustomError(
-        - errors.New(
-        - errors.Join(
-        - fmt.Errorf(
-        - strconv.
+        - whyNoLint
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+      settings:
+        shadow:
+          strict: true
+    interfacebloat:
+      max: 20
+    nakedret:
+      max-func-lines: 0
     staticcheck:
       checks:
         - all
-        - -ST1003
-    tagalign:
-      align: true
-      sort: true
-      order:
-        - json
-        - yaml
-        - yml
-        - validate
-      strict: true
+    wrapcheck:
+      ignore-package-globs:
+        - github.com/margynn/graft/*
   exclusions:
     generated: lax
     paths:
@@ -239,23 +138,10 @@ linters:
       - path: _test\.go
         linters:
           - dupl
-          - err113
           - errcheck
-          - forcetypeassert
-          - funlen
           - gocritic
-          - godot
-          - godox
-          - nonamedreturns
-          - paralleltest
-          - perfsprint
-          - prealloc
-          - testpackage
-          - tparallel
-          - unqueryvet
-          - wrapcheck
-          # math/rand is fine for generating benchmark/test fixtures; no security surface.
           - gosec
+          - wrapcheck
       - linters:
           - govet
-        text: 'shadow: declaration of "(err|ctx|ok)" shadows declaration at'
+        text: 'shadow: declaration of "(err|ok)" shadows declaration at'
