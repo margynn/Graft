@@ -7,7 +7,7 @@ import (
 
 func tickUntil(n *nodeState) []Output {
 	for range 2 * ElectionTicks {
-		if out := n.Step(&Tick{}); out != nil {
+		if out := n.step(&Tick{}); out != nil {
 			return out
 		}
 	}
@@ -31,8 +31,8 @@ func TestElectionTimeoutStartsPreVote(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
-	if n.Role() != RolePreCandidate || n.persistent.currentTerm != 0 {
-		t.Fatalf("role=%s term=%d", n.Role(), n.persistent.currentTerm)
+	if n.role.kind() != RolePreCandidate || n.persistent.currentTerm != 0 {
+		t.Fatalf("role=%s term=%d", n.role.kind(), n.persistent.currentTerm)
 	}
 }
 
@@ -41,8 +41,8 @@ func TestSingleNodeBecomesLeader(t *testing.T) {
 
 	n := newNodeState(1, nil, 0)
 	tickUntil(n)
-	if n.Role() != RoleLeader {
-		t.Fatalf("role=%s, want leader", n.Role())
+	if n.role.kind() != RoleLeader {
+		t.Fatalf("role=%s, want leader", n.role.kind())
 	}
 }
 
@@ -85,7 +85,7 @@ func TestRequestVote(t *testing.T) {
 
 			n := newNodeState(1, []NodeID{2, 3}, 0)
 			tt.setup(n)
-			out := n.Step(recv(2, &tt.req))
+			out := n.step(recv(2, &tt.req))
 
 			resp := out[len(out)-1].(*Send).Message.(*RequestVoteResponse)
 			if resp.VoteGranted != tt.granted {
@@ -125,11 +125,11 @@ func newCluster(seed uint64) *cluster {
 func (c *cluster) tick() {
 	var queue []Envelope
 	for _, id := range c.ids {
-		queue = append(queue, c.deliverable(c.nodes[id].Step(&Tick{}))...)
+		queue = append(queue, c.deliverable(c.nodes[id].step(&Tick{}))...)
 	}
 	for len(queue) > 0 {
 		env := queue[0]
-		queue = append(queue[1:], c.deliverable(c.nodes[env.To].Step(&Receive{env}))...)
+		queue = append(queue[1:], c.deliverable(c.nodes[env.To].step(&Receive{env}))...)
 	}
 }
 
@@ -148,7 +148,7 @@ func (c *cluster) leader(t *testing.T) NodeID {
 	t.Helper()
 	lead := None
 	for _, id := range c.ids {
-		if c.nodes[id].Role() == RoleLeader && !c.isolated[id] {
+		if c.nodes[id].role.kind() == RoleLeader && !c.isolated[id] {
 			if lead != None {
 				t.Fatalf("two leaders: %d and %d", lead, id)
 			}
@@ -181,7 +181,7 @@ func TestElection(t *testing.T) {
 			c.tick()
 			for _, id := range c.ids {
 				n := c.nodes[id]
-				if n.Role() != RoleLeader {
+				if n.role.kind() != RoleLeader {
 					continue
 				}
 				if l, ok := leaders[n.persistent.currentTerm]; ok && l != id {

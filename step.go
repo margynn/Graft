@@ -1,7 +1,7 @@
 package graft
 
 // Step applies in and returns the outputs to perform, in order, before the next Step.
-func (n *nodeState) Step(in Input) []Output {
+func (n *nodeState) step(in Input) []Output {
 	before := n.hardState()
 
 	var out []Output

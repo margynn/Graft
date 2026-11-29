@@ -28,7 +28,7 @@ func TestStepPersistsOnceFirst(t *testing.T) {
 
 	// Higher term (step-down) and vote grant in the same Step: one PersistState, first.
 	n := newNodeState(1, []NodeID{2, 3}, 0)
-	got := n.Step(recv(2, &RequestVote{
+	got := n.step(recv(2, &RequestVote{
 		Term: 5,
 	}))
 
@@ -51,7 +51,7 @@ func TestStepNoPersistWhenUnchanged(t *testing.T) {
 	t.Parallel()
 
 	n := leaderAt(2)
-	for _, o := range n.Step(&Tick{}) {
+	for _, o := range n.step(&Tick{}) {
 		if _, ok := o.(*PersistState); ok {
 			t.Fatal("unexpected PersistState on heartbeat")
 		}
@@ -62,7 +62,7 @@ func TestStepLeaderTickSendsHeartbeats(t *testing.T) {
 	t.Parallel()
 
 	n := leaderAt(2)
-	got := n.Step(&Tick{})
+	got := n.step(&Tick{})
 
 	hb := &AppendEntries{
 		Term: 2,
@@ -77,10 +77,10 @@ func TestStepHigherTermStepsDown(t *testing.T) {
 	t.Parallel()
 
 	n := leaderAt(2)
-	n.Step(recv(2, &AppendEntriesResponse{Term: 3}))
+	n.step(recv(2, &AppendEntriesResponse{Term: 3}))
 
-	if n.Role() != RoleFollower || n.persistent.currentTerm != 3 || n.lead != None {
-		t.Fatalf("role=%s term=%d lead=%d", n.Role(), n.persistent.currentTerm, n.lead)
+	if n.role.kind() != RoleFollower || n.persistent.currentTerm != 3 || n.lead != None {
+		t.Fatalf("role=%s term=%d lead=%d", n.role.kind(), n.persistent.currentTerm, n.lead)
 	}
 }
 
@@ -90,12 +90,12 @@ func TestStepHeartbeatRecordsLeader(t *testing.T) {
 	// Candidate hears a leader of the same term: follows it, keeps its vote.
 	n := newNodeState(1, []NodeID{2, 3}, 0)
 	n.becomeCandidate()
-	n.Step(recv(2, &AppendEntries{
+	n.step(recv(2, &AppendEntries{
 		Term: 1,
 	}))
 
-	if n.Role() != RoleFollower || n.lead != 2 || n.persistent.votedFor != 1 {
-		t.Fatalf("role=%s lead=%d vote=%d", n.Role(), n.lead, n.persistent.votedFor)
+	if n.role.kind() != RoleFollower || n.lead != 2 || n.persistent.votedFor != 1 {
+		t.Fatalf("role=%s lead=%d vote=%d", n.role.kind(), n.lead, n.persistent.votedFor)
 	}
 }
 
@@ -103,12 +103,12 @@ func TestStepPreVoteDoesNotStepDown(t *testing.T) {
 	t.Parallel()
 
 	n := leaderAt(2)
-	n.Step(recv(2, &PreVote{
+	n.step(recv(2, &PreVote{
 		Term: 9,
 	}))
 
-	if n.Role() != RoleLeader || n.persistent.currentTerm != 2 {
-		t.Fatalf("role=%s term=%d", n.Role(), n.persistent.currentTerm)
+	if n.role.kind() != RoleLeader || n.persistent.currentTerm != 2 {
+		t.Fatalf("role=%s term=%d", n.role.kind(), n.persistent.currentTerm)
 	}
 }
 
@@ -116,7 +116,7 @@ func TestStepDropsMisrouted(t *testing.T) {
 	t.Parallel()
 
 	n := leaderAt(2)
-	out := n.Step(&Receive{
+	out := n.step(&Receive{
 		Envelope{
 			From:    2,
 			To:      9,
@@ -124,7 +124,7 @@ func TestStepDropsMisrouted(t *testing.T) {
 		},
 	})
 
-	if out != nil || n.Role() != RoleLeader || n.persistent.currentTerm != 2 {
-		t.Fatalf("out=%v role=%s term=%d", out, n.Role(), n.persistent.currentTerm)
+	if out != nil || n.role.kind() != RoleLeader || n.persistent.currentTerm != 2 {
+		t.Fatalf("out=%v role=%s term=%d", out, n.role.kind(), n.persistent.currentTerm)
 	}
 }

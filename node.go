@@ -1,6 +1,11 @@
 package graft
 
-import "math/rand/v2"
+import (
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+)
 
 // NodeID identifies a node. Chosen by the caller; must never be reused in a cluster.
 type NodeID uint64
@@ -11,6 +16,54 @@ const None NodeID = 0
 // ElectionTicks is the base election timeout, randomized in [ElectionTicks, 2*ElectionTicks).
 // One tick is one leader heartbeat interval; the I/O layer maps it to a real duration.
 const ElectionTicks = 10
+
+// Errors returned by NewNode.
+var (
+	ErrInvalidID    = errors.New("graft: invalid node id")
+	ErrInvalidPeers = errors.New("graft: invalid peers")
+)
+
+// Node is a Raft node. Not safe for concurrent use.
+type Node struct {
+	s *nodeState
+}
+
+// NewNode returns a follower at term 0. peers lists the other cluster members (id
+// excluded). seed makes the randomized election timeouts deterministic.
+func NewNode(id NodeID, peers []NodeID, seed uint64) (*Node, error) {
+	if id == None {
+		return nil, fmt.Errorf("%w: %d is reserved (None)", ErrInvalidID, id)
+	}
+	seen := map[NodeID]bool{id: true}
+	for _, p := range peers {
+		if p == None || seen[p] {
+			return nil, fmt.Errorf("%w: %d is None, self or duplicated", ErrInvalidPeers, p)
+		}
+		seen[p] = true
+	}
+	return &Node{s: newNodeState(id, slices.Clone(peers), seed)}, nil
+}
+
+// Step feeds one Input and returns the Outputs to perform, in order, before the next
+// Step. A PersistState must be on stable storage before the outputs that follow it.
+func (n *Node) Step(in Input) []Output {
+	return n.s.step(in)
+}
+
+// Role returns the current role.
+func (n *Node) Role() Role {
+	return n.s.role.kind()
+}
+
+// Term returns the current term.
+func (n *Node) Term() Term {
+	return n.s.persistent.currentTerm
+}
+
+// Leader returns the known leader of the current term, or None.
+func (n *Node) Leader() NodeID {
+	return n.s.lead
+}
 
 // nodeState is the state of a single Raft node (Figure 2).
 type nodeState struct {
@@ -50,9 +103,6 @@ func newNodeState(id NodeID, peers []NodeID, seed uint64) *nodeState {
 	n.resetTimer()
 	return n
 }
-
-// Role returns the current role.
-func (n *nodeState) Role() Role { return n.role.kind() }
 
 func (n *nodeState) resetTimer() {
 	n.elapsed = 0

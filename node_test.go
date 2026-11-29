@@ -1,6 +1,9 @@
 package graft
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestTransitions(t *testing.T) {
 	t.Parallel()
@@ -10,17 +13,17 @@ func TestTransitions(t *testing.T) {
 	n.becomeCandidate()
 	c, ok := n.role.(*candidate)
 	if !ok || n.persistent.currentTerm != 1 || n.persistent.votedFor != 1 || len(c.granted) != 1 {
-		t.Fatalf("candidate: role=%s term=%d", n.Role(), n.persistent.currentTerm)
+		t.Fatalf("candidate: role=%s term=%d", n.role.kind(), n.persistent.currentTerm)
 	}
 
 	n.becomeLeader()
 	l, ok := n.role.(*leader)
 	if !ok || n.lead != 1 || l.nextIndex[2] != 1 || l.matchIndex[3] != 0 {
-		t.Fatalf("leader: role=%s lead=%d", n.Role(), n.lead)
+		t.Fatalf("leader: role=%s lead=%d", n.role.kind(), n.lead)
 	}
 
 	n.becomeFollower(1, 2) // same term: vote kept
-	if n.Role() != RoleFollower || n.lead != 2 || n.persistent.votedFor != 1 {
+	if n.role.kind() != RoleFollower || n.lead != 2 || n.persistent.votedFor != 1 {
 		t.Fatalf("follower same term: vote=%d", n.persistent.votedFor)
 	}
 
@@ -31,5 +34,47 @@ func TestTransitions(t *testing.T) {
 			n.persistent.currentTerm,
 			n.persistent.votedFor,
 		)
+	}
+}
+
+func TestNewNodeValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		want  error
+		name  string
+		peers []NodeID
+		id    NodeID
+	}{
+		{name: "ok", id: 1, peers: []NodeID{2, 3}},
+		{name: "single node", id: 1},
+		{name: "none id", id: None, peers: []NodeID{2}, want: ErrInvalidID},
+		{name: "none peer", id: 1, peers: []NodeID{None}, want: ErrInvalidPeers},
+		{name: "self in peers", id: 1, peers: []NodeID{1, 2}, want: ErrInvalidPeers},
+		{name: "duplicated peer", id: 1, peers: []NodeID{2, 2}, want: ErrInvalidPeers},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := NewNode(tt.id, tt.peers, 0)
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("err=%v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewNodeClonesPeers(t *testing.T) {
+	t.Parallel()
+
+	peers := []NodeID{2, 3}
+	n, err := NewNode(1, peers, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peers[0] = 9
+	if n.s.peers[0] != 2 {
+		t.Fatalf("peers aliased: %v", n.s.peers)
 	}
 }
