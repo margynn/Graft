@@ -8,11 +8,12 @@ import (
 	"github.com/margynn/graft"
 )
 
-// Cluster simulates nodes with instant, in-order delivery. Isolated nodes neither send
-// nor receive. Persistence is assumed instantaneous.
+// Cluster simulates nodes over an in-memory network with instant, in-order delivery.
+// Isolated nodes neither send nor receive. Persistence is assumed instantaneous.
 type Cluster struct {
 	nodes    map[graft.NodeID]*graft.Node
 	isolated map[graft.NodeID]bool
+	inflight []graft.Envelope // messages sent, not yet delivered
 	ids      []graft.NodeID
 }
 
@@ -53,17 +54,13 @@ func (c *Cluster) Isolate(id graft.NodeID) { c.isolated[id] = true }
 // Heal reconnects id.
 func (c *Cluster) Heal(id graft.NodeID) { delete(c.isolated, id) }
 
-// Tick advances every node by one tick and delivers all resulting messages.
+// Tick runs one round: every node advances one tick, then the network delivers every
+// message, including the replies they trigger, until no message is in flight.
 func (c *Cluster) Tick() {
-	var queue []graft.Envelope
 	for _, id := range c.ids {
-		queue = append(queue, c.deliverable(c.nodes[id].Step(&graft.Tick{}))...)
+		c.send(c.nodes[id].Step(&graft.Tick{}))
 	}
-	for len(queue) > 0 {
-		env := queue[0]
-		out := c.nodes[env.To].Step(&graft.Receive{Envelope: env})
-		queue = append(queue[1:], c.deliverable(out)...)
-	}
+	c.deliver()
 }
 
 // Leaders returns the non-isolated nodes that believe they are leader.
@@ -77,13 +74,26 @@ func (c *Cluster) Leaders() []graft.NodeID {
 	return ls
 }
 
-func (c *Cluster) deliverable(out []graft.Output) []graft.Envelope {
-	var envs []graft.Envelope
+// send puts the Send outputs on the network, dropping those that cannot be delivered.
+func (c *Cluster) send(out []graft.Output) {
 	for _, o := range out {
-		s, ok := o.(*graft.Send)
-		if ok && !c.isolated[s.From] && !c.isolated[s.To] {
-			envs = append(envs, s.Envelope)
+		if s, ok := o.(*graft.Send); ok && c.reachable(s.Envelope) {
+			c.inflight = append(c.inflight, s.Envelope)
 		}
 	}
-	return envs
+}
+
+// deliver processes in-flight messages in FIFO order until the queue is empty.
+func (c *Cluster) deliver() {
+	for len(c.inflight) != 0 {
+		env := c.inflight[0]
+		c.inflight = c.inflight[1:]
+		responses := c.nodes[env.To].Step(&graft.Receive{Envelope: env})
+		c.send(responses)
+	}
+}
+
+// reachable reports whether env can cross the network: neither end is isolated.
+func (c *Cluster) reachable(env graft.Envelope) bool {
+	return !c.isolated[env.From] && !c.isolated[env.To]
 }
