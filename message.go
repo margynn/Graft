@@ -57,6 +57,8 @@ func (t MessageType) String() string {
 //sumtype:decl
 type Message interface {
 	Type() MessageType
+	// term is used for the higher-term rule (§5.1).
+	term() Term
 	isMessage()
 }
 
@@ -128,3 +130,12 @@ func (*PreVote) isMessage()               {}
 func (*PreVoteResponse) isMessage()       {}
 func (*AppendEntries) isMessage()         {}
 func (*AppendEntriesResponse) isMessage() {}
+
+func (m *RequestVote) term() Term           { return m.Term }
+func (m *RequestVoteResponse) term() Term   { return m.Term }
+func (m *AppendEntries) term() Term         { return m.Term }
+func (m *AppendEntriesResponse) term() Term { return m.Term }
+
+// PreVote terms are prospective and never cause a step-down (thesis §9.6).
+func (*PreVote) term() Term         { return 0 }
+func (*PreVoteResponse) term() Term { return 0 }

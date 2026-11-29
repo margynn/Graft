@@ -1,0 +1,117 @@
+package graft
+
+import (
+	"reflect"
+	"testing"
+)
+
+func recv(from NodeID, m Message) *Receive {
+	return &Receive{
+		Envelope{
+			From:    from,
+			To:      1,
+			Message: m,
+		},
+	}
+}
+
+func leaderAt(term Term) *nodeState {
+	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n.persistent.currentTerm = term - 1
+	n.becomeCandidate()
+	n.becomeLeader()
+	return n
+}
+
+func TestStepPersistsOnceFirst(t *testing.T) {
+	t.Parallel()
+
+	// Higher term (step-down) and vote grant in the same Step: one PersistState, first.
+	n := newNodeState(1, []NodeID{2, 3}, 0)
+	got := n.Step(recv(2, &RequestVote{
+		Term:        5,
+		CandidateID: 2,
+	}))
+
+	want := []Output{
+		&PersistState{
+			Term:     5,
+			VotedFor: 2,
+		},
+		n.send(2, &RequestVoteResponse{
+			Term:        5,
+			VoteGranted: true,
+		}),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestStepNoPersistWhenUnchanged(t *testing.T) {
+	t.Parallel()
+
+	n := leaderAt(2)
+	for _, o := range n.Step(&Tick{}) {
+		if _, ok := o.(*PersistState); ok {
+			t.Fatal("unexpected PersistState on heartbeat")
+		}
+	}
+}
+
+func TestStepLeaderTickSendsHeartbeats(t *testing.T) {
+	t.Parallel()
+
+	n := leaderAt(2)
+	got := n.Step(&Tick{})
+
+	hb := &AppendEntries{
+		Term:     2,
+		LeaderID: 1,
+	}
+	want := []Output{n.send(2, hb), n.send(3, hb)}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestStepHigherTermStepsDown(t *testing.T) {
+	t.Parallel()
+
+	n := leaderAt(2)
+	n.Step(recv(2, &AppendEntriesResponse{Term: 3}))
+
+	if n.Role() != RoleFollower || n.persistent.currentTerm != 3 || n.lead != None {
+		t.Fatalf("role=%s term=%d lead=%d", n.Role(), n.persistent.currentTerm, n.lead)
+	}
+}
+
+func TestStepHeartbeatRecordsLeader(t *testing.T) {
+	t.Parallel()
+
+	// Candidate hears a leader of the same term: follows it, keeps its vote.
+	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n.becomeCandidate()
+	n.Step(recv(2, &AppendEntries{
+		Term:     1,
+		LeaderID: 2,
+	}))
+
+	if n.Role() != RoleFollower || n.lead != 2 || n.persistent.votedFor != 1 {
+		t.Fatalf("role=%s lead=%d vote=%d", n.Role(), n.lead, n.persistent.votedFor)
+	}
+}
+
+func TestStepPreVoteDoesNotStepDown(t *testing.T) {
+	t.Parallel()
+
+	n := leaderAt(2)
+	n.Step(recv(2, &PreVote{
+		Term:        9,
+		CandidateID: 2,
+	}))
+
+	if n.Role() != RoleLeader || n.persistent.currentTerm != 2 {
+		t.Fatalf("role=%s term=%d", n.Role(), n.persistent.currentTerm)
+	}
+}

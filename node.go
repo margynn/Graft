@@ -1,66 +1,115 @@
 package graft
 
+import "math/rand/v2"
+
 // NodeID identifies a node. Chosen by the caller; must never be reused in a cluster.
 type NodeID uint64
 
 // None is the zero NodeID: no vote, no known leader.
 const None NodeID = 0
 
+// ElectionTicks is the base election timeout, randomized in [ElectionTicks, 2*ElectionTicks).
+// One tick is one leader heartbeat interval; the I/O layer maps it to a real duration.
+const ElectionTicks = 10
+
 // nodeState is the state of a single Raft node (Figure 2).
 type nodeState struct {
-	id         NodeID
-	lead       NodeID
-	peers      []NodeID
-	role       role
-	persistent persistentState
-	volatile   volatileState //nolint:unused // Figure 2; used by replication.
+	rng             *rand.Rand
+	role            role
+	peers           []NodeID
+	persistent      persistentState
+	volatile        volatileState
+	id              NodeID
+	lead            NodeID
+	elapsed         int // ticks since last election timer reset
+	electionTimeout int // randomized at each reset (§5.2)
 }
 
 // persistentState is updated on stable storage before responding to RPCs (Figure 2).
 type persistentState struct {
+	log         []Entry // first index is 1
 	currentTerm Term
 	votedFor    NodeID
-	log         []Entry //nolint:unused // Figure 2, first index is 1; used by replication.
 }
 
 // volatileState is held in memory on all servers (Figure 2).
-type volatileState struct { //nolint:unused // Figure 2; used by replication.
+type volatileState struct {
 	commitIndex Index
-	lastApplied Index
+	lastApplied Index //nolint:unused // Figure 2; used by replication.
+}
+
+// newNodeState returns a follower at term 0. seed makes timeouts deterministic.
+func newNodeState(id NodeID, peers []NodeID, seed uint64) *nodeState {
+	n := &nodeState{
+		id:    id,
+		peers: peers,
+		role:  &follower{},
+		// Timing jitter, not security.
+		rng: rand.New(rand.NewPCG(seed, uint64(id))), //nolint:gosec // see above
+	}
+	n.resetTimer()
+	return n
 }
 
 // Role returns the current role.
 func (n *nodeState) Role() Role { return n.role.kind() }
 
+func (n *nodeState) resetTimer() {
+	n.elapsed = 0
+	n.electionTimeout = ElectionTicks + n.rng.IntN(ElectionTicks)
+}
+
+func (n *nodeState) lastLogIndex() Index {
+	if len(n.persistent.log) == 0 {
+		return 0
+	}
+	return n.persistent.log[len(n.persistent.log)-1].Index
+}
+
+func (n *nodeState) lastLogTerm() Term {
+	if len(n.persistent.log) == 0 {
+		return 0
+	}
+	return n.persistent.log[len(n.persistent.log)-1].Term
+}
+
 // becomeFollower steps down to follower in term, following lead (may be None).
+// The vote is kept if the term does not change.
 func (n *nodeState) becomeFollower(term Term, lead NodeID) {
+	if term != n.persistent.currentTerm {
+		n.persistent.currentTerm = term
+		n.persistent.votedFor = None
+	}
 	n.role = &follower{}
-	n.persistent.currentTerm = term
-	n.persistent.votedFor = None
 	n.lead = lead
-	// n.elapsed = 0
+	n.resetTimer()
 }
 
 // becomeCandidate starts a new election: increments term and votes for itself (§5.2).
 func (n *nodeState) becomeCandidate() {
-	n.role = &candidate{votes: map[NodeID]bool{n.id: true}}
+	n.role = &candidate{granted: map[NodeID]struct{}{n.id: {}}}
 	n.persistent.currentTerm++
 	n.persistent.votedFor = n.id
 	n.lead = None
-	// n.elapsed = 0
+	n.resetTimer()
 }
 
 // becomeLeader takes leadership and initializes replication state (§5.3).
-func (n *nodeState) becomeLeader(lastIndex Index) {
+func (n *nodeState) becomeLeader() {
 	l := &leader{
 		nextIndex:  make(map[NodeID]Index, len(n.peers)),
 		matchIndex: make(map[NodeID]Index, len(n.peers)),
 	}
 	for _, p := range n.peers {
-		l.nextIndex[p] = lastIndex + 1
+		l.nextIndex[p] = n.lastLogIndex() + 1
 		l.matchIndex[p] = 0
 	}
 	n.role = l
 	n.lead = n.id
-	// n.elapsed = 0
+	n.elapsed = 0
+}
+
+// quorum is the majority size of the cluster, self included.
+func (n *nodeState) quorum() int {
+	return (len(n.peers)+1)/2 + 1
 }

@@ -25,12 +25,14 @@ func (r Role) String() string {
 // role is a sum type: follower, candidate or leader.
 //
 //sumtype:decl
-type role interface{ kind() Role }
+type role interface {
+	kind() Role
+}
 
 type follower struct{}
 
 type candidate struct {
-	votes map[NodeID]bool
+	granted map[NodeID]struct{} // voters who granted us their vote, self included
 }
 
 type leader struct {
