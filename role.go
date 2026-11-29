@@ -5,6 +5,7 @@ type Role uint8
 
 const (
 	RoleFollower Role = iota
+	RolePreCandidate
 	RoleCandidate
 	RoleLeader
 )
@@ -13,6 +14,8 @@ func (r Role) String() string {
 	switch r {
 	case RoleFollower:
 		return "follower"
+	case RolePreCandidate:
+		return "pre_candidate"
 	case RoleCandidate:
 		return "candidate"
 	case RoleLeader:
@@ -35,12 +38,17 @@ type candidate struct {
 	granted map[NodeID]struct{} // voters who granted us their vote, self included
 }
 
+type preCandidate struct {
+	granted map[NodeID]struct{} // voters who granted us their vote, self included
+}
+
 type leader struct {
 	// Volatile state on leaders (reinitialized after election).
 	nextIndex  map[NodeID]Index
 	matchIndex map[NodeID]Index
 }
 
-func (*follower) kind() Role  { return RoleFollower }
-func (*candidate) kind() Role { return RoleCandidate }
-func (*leader) kind() Role    { return RoleLeader }
+func (*follower) kind() Role     { return RoleFollower }
+func (*preCandidate) kind() Role { return RolePreCandidate }
+func (*candidate) kind() Role    { return RoleCandidate }
+func (*leader) kind() Role       { return RoleLeader }

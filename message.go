@@ -52,27 +52,28 @@ func (t MessageType) String() string {
 	}
 }
 
-// Payload is the content of a Message: one of the Raft RPCs or their responses.
+// Message is the content exchanged between nodes: one of the Raft RPCs or their responses.
 // Sealed sum type; encoders switch on Type().
 //
 //sumtype:decl
-type Payload interface {
+type Message interface {
 	Type() MessageType
 	// term is used for the higher-term rule (§5.1).
 	term() Term
-	isPayload()
+	isMessage()
 }
 
-// Message is a Payload addressed from one node to another. Built by the node; the
-// transport delivers it unchanged to To, where it is fed back as a Receive input.
-// If the transport authenticates peers, it should check From against the sender.
-type Message struct {
-	Payload Payload
+// Envelope addresses a Message from one node to another (Envelope = routing, Message =
+// content). Built by the node; the transport delivers it unchanged to To, where it is fed
+// back as a Receive input. If the transport authenticates peers, it should check From
+// against the sender.
+type Envelope struct {
+	Message Message
 	From    NodeID
 	To      NodeID
 }
 
-// RequestVote is sent by a candidate (Message.From) to gather votes (§5.2).
+// RequestVote is sent by a candidate (Envelope.From) to gather votes (§5.2).
 type RequestVote struct {
 	Term         Term
 	LastLogIndex Index
@@ -85,7 +86,7 @@ type RequestVoteResponse struct {
 	VoteGranted bool
 }
 
-// PreVote is sent by a candidate (Message.From) to ask whether a vote would be granted, without
+// PreVote is sent by a candidate (Envelope.From) to ask whether a vote would be granted, without
 // incrementing the term (thesis §9.6).
 // Term is the term the candidate would use (currentTerm + 1).
 type PreVote struct {
@@ -100,7 +101,7 @@ type PreVoteResponse struct {
 	VoteGranted bool
 }
 
-// AppendEntries is sent by the leader (Message.From) to replicate entries; also a
+// AppendEntries is sent by the leader (Envelope.From) to replicate entries; also a
 // heartbeat (§5.3).
 type AppendEntries struct {
 	Entries      []Entry
@@ -126,12 +127,12 @@ func (*PreVoteResponse) Type() MessageType       { return MsgPreVoteResponse }
 func (*AppendEntries) Type() MessageType         { return MsgAppendEntries }
 func (*AppendEntriesResponse) Type() MessageType { return MsgAppendEntriesResponse }
 
-func (*RequestVote) isPayload()           {}
-func (*RequestVoteResponse) isPayload()   {}
-func (*PreVote) isPayload()               {}
-func (*PreVoteResponse) isPayload()       {}
-func (*AppendEntries) isPayload()         {}
-func (*AppendEntriesResponse) isPayload() {}
+func (*RequestVote) isMessage()           {}
+func (*RequestVoteResponse) isMessage()   {}
+func (*PreVote) isMessage()               {}
+func (*PreVoteResponse) isMessage()       {}
+func (*AppendEntries) isMessage()         {}
+func (*AppendEntriesResponse) isMessage() {}
 
 func (m *RequestVote) term() Term           { return m.Term }
 func (m *RequestVoteResponse) term() Term   { return m.Term }
@@ -139,5 +140,13 @@ func (m *AppendEntries) term() Term         { return m.Term }
 func (m *AppendEntriesResponse) term() Term { return m.Term }
 
 // PreVote terms are prospective and never cause a step-down (thesis §9.6).
-func (*PreVote) term() Term         { return 0 }
-func (*PreVoteResponse) term() Term { return 0 }
+func (*PreVote) term() Term { return 0 }
+
+// A refusal carries the voter's term so a stale pre-candidate catches up; a grant
+// carries the proposed term, which must not cause a step-down.
+func (m *PreVoteResponse) term() Term {
+	if m.VoteGranted {
+		return 0
+	}
+	return m.Term
+}

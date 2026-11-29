@@ -9,7 +9,7 @@ func (n *nodeState) Step(in Input) []Output {
 	case *Tick:
 		out = n.onTick()
 	case *Receive:
-		out = n.onReceive(in.Message)
+		out = n.onReceive(in.Envelope)
 	}
 
 	// Persistent state must be stable before responding to RPCs (Figure 2): if currentTerm
@@ -28,16 +28,17 @@ func (n *nodeState) hardState() PersistState {
 	}
 }
 
-// onTick advances logical time: leaders send a heartbeat every tick, others start an
-// election when the randomized election timeout expires (§5.2).
+// onTick advances logical time: leaders send a heartbeat every tick; others start a
+// pre-vote when the randomized election timeout expires (§5.2, thesis §9.6). A candidate
+// that has not won in time polls again rather than bumping its term blindly.
 func (n *nodeState) onTick() []Output {
 	switch n.role.(type) {
 	case *leader:
 		return n.heartbeat()
-	case *follower, *candidate:
+	case *follower, *preCandidate, *candidate:
 		n.elapsed++
 		if n.elapsed >= n.electionTimeout {
-			return n.campaign()
+			return n.preCampaign()
 		}
 	}
 	return nil
@@ -45,40 +46,40 @@ func (n *nodeState) onTick() []Output {
 
 // onReceive dispatches a peer message. Any message with a higher term converts the node
 // to follower first (§5.1).
-func (n *nodeState) onReceive(msg Message) []Output {
+func (n *nodeState) onReceive(env Envelope) []Output {
 	// Misrouted: not for us. Dropped like any lost message.
-	if msg.To != n.id {
+	if env.To != n.id {
 		return nil
 	}
 
 	// Higher term: step down. The leader, if any, is recorded by onAppendEntries.
-	if t := msg.Payload.term(); t > n.persistent.currentTerm {
+	if t := env.Message.term(); t > n.persistent.currentTerm {
 		n.becomeFollower(t, None)
 	}
 
-	switch m := msg.Payload.(type) {
+	switch m := env.Message.(type) {
 	case *PreVote:
-		return nil
+		return n.onPreVote(env.From, m)
 	case *PreVoteResponse:
-		return nil
+		return n.onPreVoteResponse(env.From, m)
 	case *RequestVote:
-		return n.onRequestVote(msg.From, m)
+		return n.onRequestVote(env.From, m)
 	case *RequestVoteResponse:
-		return n.onRequestVoteResponse(msg.From, m)
+		return n.onRequestVoteResponse(env.From, m)
 	case *AppendEntries:
-		return n.onAppendEntries(msg.From, m)
+		return n.onAppendEntries(env.From, m)
 	case *AppendEntriesResponse:
 		return nil // not implemented yet
 	}
 	return nil
 }
 
-func (n *nodeState) send(to NodeID, m Payload) *Send {
+func (n *nodeState) send(to NodeID, m Message) *Send {
 	return &Send{
-		Message{
+		Envelope{
 			From:    n.id,
 			To:      to,
-			Payload: m,
+			Message: m,
 		},
 	}
 }

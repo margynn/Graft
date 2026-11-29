@@ -5,12 +5,12 @@ import (
 	"testing"
 )
 
-func recv(from NodeID, m Payload) *Receive {
+func recv(from NodeID, m Message) *Receive {
 	return &Receive{
-		Message{
+		Envelope{
 			From:    from,
 			To:      1,
-			Payload: m,
+			Message: m,
 		},
 	}
 }
@@ -117,10 +117,10 @@ func TestStepDropsMisrouted(t *testing.T) {
 
 	n := leaderAt(2)
 	out := n.Step(&Receive{
-		Message{
+		Envelope{
 			From:    2,
 			To:      9,
-			Payload: &AppendEntriesResponse{Term: 3},
+			Message: &AppendEntriesResponse{Term: 3},
 		},
 	})
 

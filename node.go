@@ -85,6 +85,14 @@ func (n *nodeState) becomeFollower(term Term, lead NodeID) {
 	n.resetTimer()
 }
 
+// becomePreCandidate starts polling peers (thesis §9.6). Unlike becomeCandidate, term and
+// vote are unchanged: nothing is persisted and the cluster is not disturbed.
+func (n *nodeState) becomePreCandidate() {
+	n.role = &preCandidate{granted: map[NodeID]struct{}{n.id: {}}}
+	n.lead = None
+	n.resetTimer()
+}
+
 // becomeCandidate starts a new election: increments term and votes for itself (§5.2).
 func (n *nodeState) becomeCandidate() {
 	n.role = &candidate{granted: map[NodeID]struct{}{n.id: {}}}
