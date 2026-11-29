@@ -5,6 +5,22 @@ import (
 	"testing"
 )
 
+func TestBecomeLeaderInitializesNextIndex(t *testing.T) {
+	t.Parallel()
+
+	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 2}}}
+	n.becomeCandidate()
+	n.becomeLeader()
+
+	l := n.role.(*leader)
+	for _, peer := range n.peers {
+		if got := l.nextIndex[peer]; got != 3 {
+			t.Errorf("nextIndex[%d] = %d, want 3", peer, got)
+		}
+	}
+}
+
 func TestTransitions(t *testing.T) {
 	t.Parallel()
 

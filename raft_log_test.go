@@ -6,6 +6,115 @@ import (
 	"testing"
 )
 
+func TestRaftLogTermAt(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		entries   []Entry
+		index     Index
+		want      Term
+		wantPanic bool
+	}{
+		"empty base": {},
+		"base": {
+			entries: []Entry{{Index: 1, Term: 2}},
+		},
+		"first": {
+			entries: []Entry{{Index: 1, Term: 2}, {Index: 2, Term: 3}},
+			index:   1,
+			want:    2,
+		},
+		"last": {
+			entries: []Entry{{Index: 1, Term: 2}, {Index: 2, Term: 3}},
+			index:   2,
+			want:    3,
+		},
+		"missing": {
+			index:     1,
+			wantPanic: true,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			defer func() {
+				if got := recover() != nil; got != tt.wantPanic {
+					t.Errorf("panic = %v, want %v", got, tt.wantPanic)
+				}
+			}()
+			l := raftLog{entries: tt.entries}
+			if got := l.termAt(tt.index); got != tt.want {
+				t.Errorf("termAt(%d) = %d, want %d", tt.index, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRaftLogFromIndex(t *testing.T) {
+	t.Parallel()
+
+	a := Entry{Index: 1, Term: 1}
+	b := Entry{Index: 2, Term: 2}
+	c := Entry{Index: 3, Term: 2}
+	tests := map[string]struct {
+		entries   []Entry
+		index     Index
+		want      []Entry
+		wantPanic bool
+	}{
+		"empty": {
+			index: 1,
+		},
+		"first": {
+			entries: []Entry{a, b, c},
+			index:   1,
+			want:    []Entry{a, b, c},
+		},
+		"middle": {
+			entries: []Entry{a, b, c},
+			index:   2,
+			want:    []Entry{b, c},
+		},
+		"last": {
+			entries: []Entry{a, b, c},
+			index:   3,
+			want:    []Entry{c},
+		},
+		"after last": {
+			entries: []Entry{a, b, c},
+			index:   4,
+		},
+		"zero": {
+			wantPanic: true,
+		},
+		"beyond end": {
+			entries:   []Entry{a},
+			index:     3,
+			wantPanic: true,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			defer func() {
+				if got := recover() != nil; got != tt.wantPanic {
+					t.Errorf("panic = %v, want %v", got, tt.wantPanic)
+				}
+			}()
+			l := raftLog{entries: tt.entries}
+			got := l.fromIndex(tt.index)
+			if len(got) == 0 && len(tt.want) == 0 {
+				return
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("fromIndex(%d) = %v, want %v", tt.index, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRaftLogPosition(t *testing.T) {
 	t.Parallel()
 	var l raftLog

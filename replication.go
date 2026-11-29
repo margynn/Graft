@@ -6,12 +6,8 @@ func (n *nodeState) appendEntries(m *AppendEntries) bool {
 	if !n.persistent.log.matches(m.PrevLogIndex, m.PrevLogTerm) {
 		return false
 	}
-	index := m.PrevLogIndex
-	for _, entry := range m.Entries {
-		if index == ^Index(0) || entry.Index != index+1 {
-			return false
-		}
-		index = entry.Index
+	if !m.hasContiguousEntries() {
+		return false
 	}
 	n.persistent.log.appendEntries(m.Entries)
 

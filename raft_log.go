@@ -27,6 +27,21 @@ func (l *raftLog) matches(index Index, term Term) bool {
 	return index <= Index(len(l.entries)) && l.entries[index-1].Term == term
 }
 
+// termAt returns the term at index, including the virtual entry at index 0.
+// index must not exceed lastIndex().
+func (l *raftLog) termAt(index Index) Term {
+	if index == 0 {
+		return 0
+	}
+	return l.entries[index-1].Term
+}
+
+// fromIndex returns a view of the suffix starting at index.
+// index must be in [1, lastIndex()+1]; lastIndex()+1 yields an empty suffix.
+func (l *raftLog) fromIndex(index Index) []Entry {
+	return l.entries[index-1:]
+}
+
 // appendEntries preserves matching entries and replaces the first conflicting
 // entry and its suffix. Entries must be ordered and contiguous, starting just
 // after a prefix already verified by the caller.

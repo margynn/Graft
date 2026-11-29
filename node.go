@@ -162,13 +162,11 @@ func (n *nodeState) quorum() int {
 // checkQuorum reports whether a majority (self included) responded during the last
 // window; if not, the leader steps down (CheckQuorum, thesis §6.2). Same term: nothing to
 // persist, followers just stop receiving heartbeats and elect a new leader.
-func (n *nodeState) checkQuorum(l *leader) bool {
+func (n *nodeState) checkQuorum(l *leader) {
 	active := len(l.recentActive) + 1 // self
 	if active < n.quorum() {
 		n.becomeFollower(n.persistent.currentTerm, None) // same term: nothing to persist
-		return false
 	}
 	clear(l.recentActive) // start a new window
 	n.elapsed = 0
-	return true
 }

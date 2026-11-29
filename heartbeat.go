@@ -1,14 +1,24 @@
 package graft
 
-// heartbeat sends an empty AppendEntries to every peer to assert leadership (§5.2).
+// heartbeat sends AppendEntries to every peer, replicating missing entries and
+// asserting leadership (§5.2, §5.3).
 func (n *nodeState) heartbeat() []Output {
+	l, ok := n.role.(*leader)
+	if !ok {
+		return nil // no longer leader
+	}
 	out := make([]Output, 0, len(n.peers))
 	for _, p := range n.peers {
+		next := l.nextIndex[p]
+		if next == 0 || next > n.persistent.log.lastIndex()+1 {
+			panic("graft: follower nextIndex out of bounds")
+		}
+		prev := next - 1
 		out = append(out, n.send(p, &AppendEntries{
-			Entries:      nil,
+			Entries:      n.persistent.log.fromIndex(next),
 			Term:         n.persistent.currentTerm,
-			PrevLogIndex: n.persistent.log.lastIndex(),
-			PrevLogTerm:  n.persistent.log.lastTerm(),
+			PrevLogIndex: prev,
+			PrevLogTerm:  n.persistent.log.termAt(prev),
 			LeaderCommit: n.volatile.commitIndex,
 		}))
 	}
@@ -22,20 +32,27 @@ func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
 	if m.Term < n.persistent.currentTerm {
 		return []Output{
 			n.send(from, &AppendEntriesResponse{
-				Term:    n.persistent.currentTerm,
-				Success: false,
+				Term:       n.persistent.currentTerm,
+				MatchIndex: 0,
+				Success:    false,
 			}),
 		}
 	}
 	// Same term as ours (onReceive already stepped down on higher terms): the sender is
 	// the legitimate leader. Candidates give up; everyone records it and resets the timer.
 	n.becomeFollower(m.Term, from)
+	var matchIndex Index
+	success := n.appendEntries(m)
+	if success {
+		matchIndex = m.PrevLogIndex + Index(len(m.Entries))
+	}
 
 	// 2. Log: consistency check, append, commit.
 	return []Output{
 		n.send(from, &AppendEntriesResponse{
-			Term:    n.persistent.currentTerm,
-			Success: n.appendEntries(m),
+			Term:       n.persistent.currentTerm,
+			MatchIndex: matchIndex,
+			Success:    success,
 		}),
 	}
 }
@@ -49,5 +66,17 @@ func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesRespons
 		return nil // no longer leader, or late reply to an older leadership
 	}
 	l.recentActive[from] = struct{}{}
+
+	// l.
+	/*
+		• If successful: update nextIndex and matchIndex for
+		follower (§5.3)
+		• If AppendEntries fails because of log inconsistency:
+		decrement nextIndex and retry (§5.3)
+		• If there exists an N such that N > commitIndex, a majority
+		of matchIndex[i] ≥ N, and log[N].term == currentTerm:
+		set commitIndex = N (§5.3, §5.4)
+	*/
+
 	return nil
 }

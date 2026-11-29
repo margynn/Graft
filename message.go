@@ -111,6 +111,19 @@ type AppendEntries struct {
 	LeaderCommit Index
 }
 
+// hasContiguousEntries reports whether entries follow PrevLogIndex in order,
+// without gaps, duplicates, or index overflow. Empty heartbeats are valid.
+func (m *AppendEntries) hasContiguousEntries() bool {
+	index := m.PrevLogIndex
+	for _, entry := range m.Entries {
+		if index == ^Index(0) || entry.Index != index+1 {
+			return false
+		}
+		index = entry.Index
+	}
+	return true
+}
+
 // AppendEntriesResponse answers AppendEntries.
 // MatchIndex is not in Figure 2: it tells the leader which index was acknowledged,
 // since responses may be reordered or duplicated.

@@ -2,6 +2,91 @@ package graft
 
 import "testing"
 
+func TestAppendEntriesHasContiguousEntries(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		message AppendEntries
+		want    bool
+	}{
+		"empty log heartbeat": {
+			want: true,
+		},
+		"heartbeat": {
+			message: AppendEntries{PrevLogIndex: 5},
+			want:    true,
+		},
+		"starts at one": {
+			message: AppendEntries{
+				Entries: []Entry{{Index: 1}, {Index: 2}},
+			},
+			want: true,
+		},
+		"follows prefix": {
+			message: AppendEntries{
+				PrevLogIndex: 5,
+				Entries:      []Entry{{Index: 6}, {Index: 7}},
+			},
+			want: true,
+		},
+		"wrong first index": {
+			message: AppendEntries{
+				PrevLogIndex: 5,
+				Entries:      []Entry{{Index: 5}},
+			},
+		},
+		"reversed": {
+			message: AppendEntries{
+				Entries: []Entry{{Index: 2}, {Index: 1}},
+			},
+		},
+		"gap": {
+			message: AppendEntries{
+				Entries: []Entry{{Index: 1}, {Index: 3}},
+			},
+		},
+		"duplicate": {
+			message: AppendEntries{
+				Entries: []Entry{{Index: 1}, {Index: 1}},
+			},
+		},
+		"zero index": {
+			message: AppendEntries{
+				Entries: []Entry{{Index: 0}},
+			},
+		},
+		"maximum index": {
+			message: AppendEntries{
+				PrevLogIndex: ^Index(0) - 1,
+				Entries:      []Entry{{Index: ^Index(0)}},
+			},
+			want: true,
+		},
+		"overflow at first entry": {
+			message: AppendEntries{
+				PrevLogIndex: ^Index(0),
+				Entries:      []Entry{{Index: 0}},
+			},
+		},
+		"overflow within entries": {
+			message: AppendEntries{
+				PrevLogIndex: ^Index(0) - 1,
+				Entries:      []Entry{{Index: ^Index(0)}, {Index: 0}},
+			},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := tt.message.hasContiguousEntries(); got != tt.want {
+				t.Errorf("hasContiguousEntries() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestMessageType(t *testing.T) {
 	t.Parallel()
 

@@ -37,9 +37,7 @@ func (n *nodeState) onTick() []Output {
 	case *leader:
 		// Every ElectionTicks: the window followers use to give up on a silent leader.
 		if n.elapsed >= ElectionTicks {
-			if ok := n.checkQuorum(r); !ok {
-				return nil // stepped down: stop heartbeating
-			}
+			n.checkQuorum(r)
 		}
 		return n.heartbeat()
 
