@@ -5,7 +5,7 @@ import "testing"
 func TestTransitions(t *testing.T) {
 	t.Parallel()
 
-	n := &node{id: 1, peers: []NodeID{2, 3}, role: &follower{}}
+	n := &nodeState{id: 1, peers: []NodeID{2, 3}, role: &follower{}}
 
 	n.becomeCandidate()
 	c, ok := n.role.(*candidate)

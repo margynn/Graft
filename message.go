@@ -1,14 +1,10 @@
 package graft
 
-// MessageType identifies a Raft RPC or its response.
-type MessageType uint8
+// Term is a Raft election term (§5.1).
+type Term uint64
 
-const (
-	MsgVote MessageType = iota
-	MsgVoteResp
-	MsgApp
-	MsgAppResp
-)
+// Index is a position in the replicated log (§5.3).
+type Index uint64
 
 // Entry is a single log entry.
 type Entry struct {
@@ -17,15 +13,118 @@ type Entry struct {
 	Index Index
 }
 
-// Message is exchanged between nodes. Transport is the caller's job.
-type Message struct {
-	Entries  []Entry
-	Type     MessageType
-	From     NodeID
-	To       NodeID
-	Term     Term
-	LogTerm  Term
-	Index    Index
-	Commit   Index
-	Rejected bool
+// MessageType identifies a message on the wire. Values are part of the encoding
+// contract: append only, never reorder or reuse.
+type MessageType uint8
+
+const (
+	MsgInvalid MessageType = iota // zero value, never sent
+	MsgRequestVote
+	MsgRequestVoteResponse
+	MsgPreVote
+	MsgPreVoteResponse
+	MsgAppendEntries
+	MsgAppendEntriesResponse
+	// v2, kept for reference:
+	// MsgInstallSnapshot         // §7
+	// MsgInstallSnapshotResponse
+	// MsgTimeoutNow              // thesis §3.10, leadership transfer.
+)
+
+func (t MessageType) String() string {
+	switch t {
+	case MsgInvalid:
+		return "Invalid"
+	case MsgRequestVote:
+		return "RequestVote"
+	case MsgRequestVoteResponse:
+		return "RequestVoteResponse"
+	case MsgPreVote:
+		return "PreVote"
+	case MsgPreVoteResponse:
+		return "PreVoteResponse"
+	case MsgAppendEntries:
+		return "AppendEntries"
+	case MsgAppendEntriesResponse:
+		return "AppendEntriesResponse"
+	default:
+		panic("unknown message type")
+	}
 }
+
+// Message is a sealed sum type of all Raft RPCs. Encoders switch on Type().
+//
+//sumtype:decl
+type Message interface {
+	Type() MessageType
+	isMessage()
+}
+
+// Envelope routes a Message between nodes. Transport is the caller's job.
+type Envelope struct {
+	Message Message
+	From    NodeID
+	To      NodeID
+}
+
+// RequestVote is invoked by candidates to gather votes (§5.2).
+type RequestVote struct {
+	Term         Term
+	CandidateID  NodeID
+	LastLogIndex Index
+	LastLogTerm  Term
+}
+
+// RequestVoteResponse answers RequestVote.
+type RequestVoteResponse struct {
+	Term        Term
+	VoteGranted bool
+}
+
+// PreVote asks whether a vote would be granted, without incrementing the term (thesis §9.6).
+// Term is the term the candidate would use (currentTerm + 1).
+type PreVote struct {
+	Term         Term
+	CandidateID  NodeID
+	LastLogIndex Index
+	LastLogTerm  Term
+}
+
+// PreVoteResponse answers PreVote.
+type PreVoteResponse struct {
+	Term        Term
+	VoteGranted bool
+}
+
+// AppendEntries is invoked by the leader to replicate entries; also a heartbeat (§5.3).
+type AppendEntries struct {
+	Entries      []Entry
+	Term         Term
+	LeaderID     NodeID
+	PrevLogIndex Index
+	PrevLogTerm  Term
+	LeaderCommit Index
+}
+
+// AppendEntriesResponse answers AppendEntries.
+// MatchIndex is not in Figure 2: it tells the leader which index was acknowledged,
+// since responses may be reordered or duplicated.
+type AppendEntriesResponse struct {
+	Term       Term
+	MatchIndex Index
+	Success    bool
+}
+
+func (*RequestVote) Type() MessageType           { return MsgRequestVote }
+func (*RequestVoteResponse) Type() MessageType   { return MsgRequestVoteResponse }
+func (*PreVote) Type() MessageType               { return MsgPreVote }
+func (*PreVoteResponse) Type() MessageType       { return MsgPreVoteResponse }
+func (*AppendEntries) Type() MessageType         { return MsgAppendEntries }
+func (*AppendEntriesResponse) Type() MessageType { return MsgAppendEntriesResponse }
+
+func (*RequestVote) isMessage()           {}
+func (*RequestVoteResponse) isMessage()   {}
+func (*PreVote) isMessage()               {}
+func (*PreVoteResponse) isMessage()       {}
+func (*AppendEntries) isMessage()         {}
+func (*AppendEntriesResponse) isMessage() {}

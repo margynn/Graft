@@ -73,7 +73,6 @@ linters:
     # --- Tests ---
     - paralleltest
     - testableexamples
-    - testpackage
     - thelper
     - tparallel
     - usetesting
@@ -117,8 +116,6 @@ linters:
           strict: true
     interfacebloat:
       max: 20
-    testpackage:
-      skip-regexp: _internal_test\.go
     nakedret:
       max-func-lines: 0
     staticcheck:

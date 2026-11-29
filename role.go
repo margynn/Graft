@@ -1,0 +1,44 @@
+package graft
+
+// Role is the public view of a node's role (§5.1).
+type Role uint8
+
+const (
+	RoleFollower Role = iota
+	RoleCandidate
+	RoleLeader
+)
+
+func (r Role) String() string {
+	switch r {
+	case RoleFollower:
+		return "follower"
+	case RoleCandidate:
+		return "candidate"
+	case RoleLeader:
+		return "leader"
+	default:
+		panic("unknown role")
+	}
+}
+
+// role is a sum type: follower, candidate or leader.
+//
+//sumtype:decl
+type role interface{ kind() Role }
+
+type follower struct{}
+
+type candidate struct {
+	votes map[NodeID]bool
+}
+
+type leader struct {
+	// Volatile state on leaders (reinitialized after election).
+	nextIndex  map[NodeID]Index
+	matchIndex map[NodeID]Index
+}
+
+func (*follower) kind() Role  { return RoleFollower }
+func (*candidate) kind() Role { return RoleCandidate }
+func (*leader) kind() Role    { return RoleLeader }
