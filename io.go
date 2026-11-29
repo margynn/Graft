@@ -1,7 +1,12 @@
 package graft
 
 // Inputs and outputs of Step. The node never performs I/O itself: the caller feeds
-// Inputs and performs the returned Outputs, in order, before the next Step.
+// Inputs and performs the returned Outputs.
+//
+// Contract: a Send must not leave before every PersistState emitted before it (in this
+// Step or an earlier one) is on stable storage (Figure 2). Within that rule the caller is
+// free to batch: call Step for several inputs, persist the latest PersistState once (one
+// fsync), then perform all the Sends.
 //
 // Input and Output are sealed sum types: the unexported marker method prevents other
 // packages from adding variants.
@@ -34,8 +39,8 @@ type Output interface {
 	isOutput()
 }
 
-// PersistState saves currentTerm and votedFor. It must be on stable storage before
-// performing the outputs that follow it (Figure 2).
+// PersistState saves currentTerm and votedFor. It must be on stable storage before any
+// Send that follows it (Figure 2). A later PersistState supersedes an earlier one.
 type PersistState struct {
 	Term     Term
 	VotedFor NodeID

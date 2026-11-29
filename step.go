@@ -1,6 +1,6 @@
 package graft
 
-// Step applies in and returns the outputs to perform, in order, before the next Step.
+// step applies in and returns the outputs to perform (see Node.Step).
 func (n *nodeState) step(in Input) []Output {
 	before := n.hardState()
 

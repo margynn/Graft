@@ -44,8 +44,8 @@ func NewNode(id NodeID, peers []NodeID, seed uint64) (*Node, error) {
 	return &Node{s: newNodeState(id, slices.Clone(peers), seed)}, nil
 }
 
-// Step feeds one Input and returns the Outputs to perform, in order, before the next
-// Step. A PersistState must be on stable storage before the outputs that follow it.
+// Step feeds one Input and returns the Outputs to perform. Every PersistState must be on
+// stable storage before any Send that follows it; Steps may be batched (see Output).
 func (n *Node) Step(in Input) []Output {
 	return n.s.step(in)
 }
