@@ -73,16 +73,11 @@ func (n *nodeState) onRequestVote(from NodeID, m *RequestVote) []Output {
 
 // onRequestVoteResponse counts votes; a majority makes us leader (§5.2).
 func (n *nodeState) onRequestVoteResponse(from NodeID, m *RequestVoteResponse) []Output {
-	if c, ok := n.role.(*candidate); ok {
-		return n.countVote(c, from, m)
-	}
-	return nil
-}
-
-// countVote records a granted vote for the current term and wins on majority.
-func (n *nodeState) countVote(c *candidate, from NodeID, m *RequestVoteResponse) []Output {
-	if m.Term != n.persistent.currentTerm || !m.VoteGranted {
-		return nil // late reply from an older election, or refusal
+	// Ignore if no longer candidate (won or stepped down), a late reply from an older
+	// election, or a refusal.
+	c, isCandidate := n.role.(*candidate)
+	if !isCandidate || m.Term != n.persistent.currentTerm || !m.VoteGranted {
+		return nil
 	}
 	c.granted[from] = struct{}{} // a set: a duplicated response counts once
 	if len(c.granted) < n.quorum() {
@@ -139,16 +134,11 @@ func (n *nodeState) onPreVote(from NodeID, m *PreVote) []Output {
 
 // onPreVoteResponse counts pre-votes; a majority starts the real election.
 func (n *nodeState) onPreVoteResponse(from NodeID, m *PreVoteResponse) []Output {
-	if c, ok := n.role.(*preCandidate); ok {
-		return n.countPreVote(c, from, m)
-	}
-	return nil // no longer polling: stepped down, or already campaigning
-}
-
-// countPreVote records a grant for our proposed term and campaigns on majority.
-func (n *nodeState) countPreVote(c *preCandidate, from NodeID, m *PreVoteResponse) []Output {
-	if m.Term != n.persistent.currentTerm+1 || !m.VoteGranted {
-		return nil // late reply from an older poll, or refusal
+	// Ignore if no longer polling (stepped down or already campaigning), a late reply
+	// from an older poll (grants carry our proposed term), or a refusal.
+	c, isPreCandidate := n.role.(*preCandidate)
+	if !isPreCandidate || m.Term != n.persistent.currentTerm+1 || !m.VoteGranted {
+		return nil
 	}
 	c.granted[from] = struct{}{} // a set: a duplicated response counts once
 	if len(c.granted) < n.quorum() {
