@@ -52,27 +52,29 @@ func (t MessageType) String() string {
 	}
 }
 
-// Message is a sealed sum type of all Raft RPCs. Encoders switch on Type().
+// Payload is the content of a Message: one of the Raft RPCs or their responses.
+// Sealed sum type; encoders switch on Type().
 //
 //sumtype:decl
-type Message interface {
+type Payload interface {
 	Type() MessageType
 	// term is used for the higher-term rule (§5.1).
 	term() Term
-	isMessage()
+	isPayload()
 }
 
-// Envelope routes a Message between nodes. Transport is the caller's job.
-type Envelope struct {
-	Message Message
+// Message is a Payload addressed from one node to another. Built by the node; the
+// transport delivers it unchanged to To, where it is fed back as a Receive input.
+// If the transport authenticates peers, it should check From against the sender.
+type Message struct {
+	Payload Payload
 	From    NodeID
 	To      NodeID
 }
 
-// RequestVote is invoked by candidates to gather votes (§5.2).
+// RequestVote is sent by a candidate (Message.From) to gather votes (§5.2).
 type RequestVote struct {
 	Term         Term
-	CandidateID  NodeID
 	LastLogIndex Index
 	LastLogTerm  Term
 }
@@ -83,11 +85,11 @@ type RequestVoteResponse struct {
 	VoteGranted bool
 }
 
-// PreVote asks whether a vote would be granted, without incrementing the term (thesis §9.6).
+// PreVote is sent by a candidate (Message.From) to ask whether a vote would be granted, without
+// incrementing the term (thesis §9.6).
 // Term is the term the candidate would use (currentTerm + 1).
 type PreVote struct {
 	Term         Term
-	CandidateID  NodeID
 	LastLogIndex Index
 	LastLogTerm  Term
 }
@@ -98,11 +100,11 @@ type PreVoteResponse struct {
 	VoteGranted bool
 }
 
-// AppendEntries is invoked by the leader to replicate entries; also a heartbeat (§5.3).
+// AppendEntries is sent by the leader (Message.From) to replicate entries; also a
+// heartbeat (§5.3).
 type AppendEntries struct {
 	Entries      []Entry
 	Term         Term
-	LeaderID     NodeID
 	PrevLogIndex Index
 	PrevLogTerm  Term
 	LeaderCommit Index
@@ -124,12 +126,12 @@ func (*PreVoteResponse) Type() MessageType       { return MsgPreVoteResponse }
 func (*AppendEntries) Type() MessageType         { return MsgAppendEntries }
 func (*AppendEntriesResponse) Type() MessageType { return MsgAppendEntriesResponse }
 
-func (*RequestVote) isMessage()           {}
-func (*RequestVoteResponse) isMessage()   {}
-func (*PreVote) isMessage()               {}
-func (*PreVoteResponse) isMessage()       {}
-func (*AppendEntries) isMessage()         {}
-func (*AppendEntriesResponse) isMessage() {}
+func (*RequestVote) isPayload()           {}
+func (*RequestVoteResponse) isPayload()   {}
+func (*PreVote) isPayload()               {}
+func (*PreVoteResponse) isPayload()       {}
+func (*AppendEntries) isPayload()         {}
+func (*AppendEntriesResponse) isPayload() {}
 
 func (m *RequestVote) term() Term           { return m.Term }
 func (m *RequestVoteResponse) term() Term   { return m.Term }

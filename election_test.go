@@ -21,8 +21,7 @@ func TestElectionTimeout(t *testing.T) {
 	got := tickUntil(n)
 
 	vote := &RequestVote{
-		Term:        1,
-		CandidateID: 1,
+		Term: 1,
 	}
 	want := []Output{
 		&PersistState{
@@ -56,27 +55,27 @@ func TestRequestVote(t *testing.T) {
 		req     RequestVote
 		granted bool
 	}{
-		{"grant", func(*nodeState) {}, RequestVote{Term: 1, CandidateID: 2}, true},
+		{"grant", func(*nodeState) {}, RequestVote{Term: 1}, true},
 		{
 			"stale term", func(n *nodeState) { n.persistent.currentTerm = 2 },
-			RequestVote{Term: 1, CandidateID: 2},
+			RequestVote{Term: 1},
 			false,
 		},
 		{
 			"already voted",
 			func(n *nodeState) { n.persistent.currentTerm, n.persistent.votedFor = 1, 3 },
-			RequestVote{Term: 1, CandidateID: 2},
+			RequestVote{Term: 1},
 			false,
 		},
 		{
 			"same candidate",
 			func(n *nodeState) { n.persistent.currentTerm, n.persistent.votedFor = 1, 2 },
-			RequestVote{Term: 1, CandidateID: 2},
+			RequestVote{Term: 1},
 			true,
 		},
 		{
 			"log behind", func(n *nodeState) { n.persistent.log = []Entry{{Term: 1, Index: 1}} },
-			RequestVote{Term: 2, CandidateID: 2},
+			RequestVote{Term: 2},
 			false,
 		},
 	}
@@ -88,7 +87,7 @@ func TestRequestVote(t *testing.T) {
 			tt.setup(n)
 			out := n.Step(recv(2, &tt.req))
 
-			resp := out[len(out)-1].(*Send).Message.(*RequestVoteResponse)
+			resp := out[len(out)-1].(*Send).Payload.(*RequestVoteResponse)
 			if resp.VoteGranted != tt.granted {
 				t.Fatalf("granted=%v, want %v", resp.VoteGranted, tt.granted)
 			}
@@ -115,13 +114,13 @@ func TestElection(t *testing.T) {
 
 		leaders := map[Term]NodeID{}
 		for range 100 {
-			var queue []Envelope
+			var queue []Message
 			for _, id := range ids {
 				queue = append(queue, sends(nodes[id].Step(&Tick{}))...)
 			}
 			for len(queue) > 0 {
-				e := queue[0]
-				queue = append(queue[1:], sends(nodes[e.To].Step(&Receive{e}))...)
+				msg := queue[0]
+				queue = append(queue[1:], sends(nodes[msg.To].Step(&Receive{msg}))...)
 			}
 			for _, id := range ids {
 				n := nodes[id]
@@ -140,11 +139,11 @@ func TestElection(t *testing.T) {
 	}
 }
 
-func sends(out []Output) []Envelope {
-	var es []Envelope
+func sends(out []Output) []Message {
+	var es []Message
 	for _, o := range out {
 		if s, ok := o.(*Send); ok {
-			es = append(es, s.Envelope)
+			es = append(es, s.Message)
 		}
 	}
 	return es

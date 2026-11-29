@@ -21,7 +21,7 @@ type Tick struct{}
 func (*Tick) isInput() {}
 
 // Receive delivers a message from a peer.
-type Receive struct{ Envelope }
+type Receive struct{ Message }
 
 func (*Receive) isInput() {}
 
@@ -44,6 +44,6 @@ type PersistState struct {
 func (*PersistState) isOutput() {}
 
 // Send delivers a message to a peer.
-type Send struct{ Envelope }
+type Send struct{ Message }
 
 func (*Send) isOutput() {}

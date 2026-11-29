@@ -5,12 +5,12 @@ import (
 	"testing"
 )
 
-func recv(from NodeID, m Message) *Receive {
+func recv(from NodeID, m Payload) *Receive {
 	return &Receive{
-		Envelope{
+		Message{
 			From:    from,
 			To:      1,
-			Message: m,
+			Payload: m,
 		},
 	}
 }
@@ -29,8 +29,7 @@ func TestStepPersistsOnceFirst(t *testing.T) {
 	// Higher term (step-down) and vote grant in the same Step: one PersistState, first.
 	n := newNodeState(1, []NodeID{2, 3}, 0)
 	got := n.Step(recv(2, &RequestVote{
-		Term:        5,
-		CandidateID: 2,
+		Term: 5,
 	}))
 
 	want := []Output{
@@ -66,8 +65,7 @@ func TestStepLeaderTickSendsHeartbeats(t *testing.T) {
 	got := n.Step(&Tick{})
 
 	hb := &AppendEntries{
-		Term:     2,
-		LeaderID: 1,
+		Term: 2,
 	}
 	want := []Output{n.send(2, hb), n.send(3, hb)}
 	if !reflect.DeepEqual(got, want) {
@@ -93,8 +91,7 @@ func TestStepHeartbeatRecordsLeader(t *testing.T) {
 	n := newNodeState(1, []NodeID{2, 3}, 0)
 	n.becomeCandidate()
 	n.Step(recv(2, &AppendEntries{
-		Term:     1,
-		LeaderID: 2,
+		Term: 1,
 	}))
 
 	if n.Role() != RoleFollower || n.lead != 2 || n.persistent.votedFor != 1 {
@@ -107,11 +104,27 @@ func TestStepPreVoteDoesNotStepDown(t *testing.T) {
 
 	n := leaderAt(2)
 	n.Step(recv(2, &PreVote{
-		Term:        9,
-		CandidateID: 2,
+		Term: 9,
 	}))
 
 	if n.Role() != RoleLeader || n.persistent.currentTerm != 2 {
 		t.Fatalf("role=%s term=%d", n.Role(), n.persistent.currentTerm)
+	}
+}
+
+func TestStepDropsMisrouted(t *testing.T) {
+	t.Parallel()
+
+	n := leaderAt(2)
+	out := n.Step(&Receive{
+		Message{
+			From:    2,
+			To:      9,
+			Payload: &AppendEntriesResponse{Term: 3},
+		},
+	})
+
+	if out != nil || n.Role() != RoleLeader || n.persistent.currentTerm != 2 {
+		t.Fatalf("out=%v role=%s term=%d", out, n.Role(), n.persistent.currentTerm)
 	}
 }

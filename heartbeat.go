@@ -7,7 +7,6 @@ func (n *nodeState) heartbeat() []Output {
 		out = append(out, n.send(p, &AppendEntries{
 			Entries:      nil,
 			Term:         n.persistent.currentTerm,
-			LeaderID:     n.id,
 			PrevLogIndex: n.lastLogIndex(),
 			PrevLogTerm:  n.lastLogTerm(),
 			LeaderCommit: n.volatile.commitIndex,

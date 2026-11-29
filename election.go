@@ -14,7 +14,6 @@ func (n *nodeState) campaign() []Output {
 	for _, p := range n.peers {
 		out = append(out, n.send(p, &RequestVote{
 			Term:         n.persistent.currentTerm,
-			CandidateID:  n.id,
 			LastLogIndex: n.lastLogIndex(),
 			LastLogTerm:  n.lastLogTerm(),
 		}))
@@ -32,15 +31,15 @@ func (n *nodeState) onRequestVote(from NodeID, m *RequestVote) []Output {
 	sameTerm := m.Term == p.currentTerm
 	// At most one vote per term: this guarantees at most one leader per term (Election
 	// Safety). Re-voting for the same candidate is fine (duplicated request).
-	canVote := p.votedFor == None || p.votedFor == m.CandidateID
+	canVote := p.votedFor == None || p.votedFor == from
 	// The candidate's log must be at least as up to date as ours, so that a leader always
 	// holds every committed entry (§5.4.1).
 	logOK := n.isUpToDate(m.LastLogTerm, m.LastLogIndex)
 
 	grant := sameTerm && canVote && logOK
 	if grant {
-		p.votedFor = m.CandidateID // persisted by Step
-		n.resetTimer()             // don't start a competing election
+		p.votedFor = from // persisted by Step
+		n.resetTimer()    // don't start a competing election
 	}
 	return []Output{
 		n.send(from, &RequestVoteResponse{

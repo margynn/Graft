@@ -9,7 +9,7 @@ func (n *nodeState) Step(in Input) []Output {
 	case *Tick:
 		out = n.onTick()
 	case *Receive:
-		out = n.onReceive(in.Envelope)
+		out = n.onReceive(in.Message)
 	}
 
 	// Persistent state must be stable before responding to RPCs (Figure 2): if currentTerm
@@ -45,31 +45,40 @@ func (n *nodeState) onTick() []Output {
 
 // onReceive dispatches a peer message. Any message with a higher term converts the node
 // to follower first (§5.1).
-func (n *nodeState) onReceive(e Envelope) []Output {
+func (n *nodeState) onReceive(msg Message) []Output {
+	// Misrouted: not for us. Dropped like any lost message.
+	if msg.To != n.id {
+		return nil
+	}
+
 	// Higher term: step down. The leader, if any, is recorded by onAppendEntries.
-	if t := e.Message.term(); t > n.persistent.currentTerm {
+	if t := msg.Payload.term(); t > n.persistent.currentTerm {
 		n.becomeFollower(t, None)
 	}
 
-	switch m := e.Message.(type) {
+	switch m := msg.Payload.(type) {
+	case *PreVote:
+		return nil
+	case *PreVoteResponse:
+		return nil
 	case *RequestVote:
-		return n.onRequestVote(e.From, m)
+		return n.onRequestVote(msg.From, m)
 	case *RequestVoteResponse:
-		return n.onRequestVoteResponse(e.From, m)
+		return n.onRequestVoteResponse(msg.From, m)
 	case *AppendEntries:
-		return n.onAppendEntries(e.From, m)
-	case *AppendEntriesResponse, *PreVote, *PreVoteResponse:
+		return n.onAppendEntries(msg.From, m)
+	case *AppendEntriesResponse:
 		return nil // not implemented yet
 	}
 	return nil
 }
 
-func (n *nodeState) send(to NodeID, m Message) *Send {
+func (n *nodeState) send(to NodeID, m Payload) *Send {
 	return &Send{
-		Envelope{
+		Message{
 			From:    n.id,
 			To:      to,
-			Message: m,
+			Payload: m,
 		},
 	}
 }

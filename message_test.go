@@ -5,7 +5,7 @@ import "testing"
 func TestMessageType(t *testing.T) {
 	t.Parallel()
 
-	for want, m := range map[MessageType]Message{
+	for want, m := range map[MessageType]Payload{
 		MsgRequestVote:           &RequestVote{},
 		MsgRequestVoteResponse:   &RequestVoteResponse{},
 		MsgPreVote:               &PreVote{},
