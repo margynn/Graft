@@ -9,8 +9,13 @@ func TestTransitions(t *testing.T) {
 
 	n.becomeCandidate()
 	c, ok := n.role.(*candidate)
-	if !ok || n.currentTerm != 1 || n.votedFor != 1 || !c.votes[1] {
-		t.Fatalf("candidate: got role=%s term=%d vote=%d", n.Role(), n.currentTerm, n.votedFor)
+	if !ok || n.persistent.currentTerm != 1 || n.persistent.votedFor != 1 || !c.votes[1] {
+		t.Fatalf(
+			"candidate: got role=%s term=%d vote=%d",
+			n.Role(),
+			n.persistent.currentTerm,
+			n.persistent.votedFor,
+		)
 	}
 
 	n.becomeLeader(5)
@@ -20,7 +25,13 @@ func TestTransitions(t *testing.T) {
 	}
 
 	n.becomeFollower(3, 2)
-	if n.Role() != RoleFollower || n.currentTerm != 3 || n.lead != 2 || n.votedFor != None {
-		t.Fatalf("follower: got role=%s term=%d lead=%d", n.Role(), n.currentTerm, n.lead)
+	if n.Role() != RoleFollower || n.persistent.currentTerm != 3 || n.lead != 2 ||
+		n.persistent.votedFor != None {
+		t.Fatalf(
+			"follower: got role=%s term=%d lead=%d",
+			n.Role(),
+			n.persistent.currentTerm,
+			n.lead,
+		)
 	}
 }

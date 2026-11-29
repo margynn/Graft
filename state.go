@@ -2,23 +2,31 @@ package graft
 
 // node is the state of a single Raft node (Figure 2).
 type node struct {
-	role  role
-	peers []NodeID
-	id    NodeID
-	lead  NodeID
+	id         NodeID
+	lead       NodeID
+	peers      []NodeID
+	role       role
+	persistent persistentState
+	volatile   volatileState //nolint:unused // Figure 2; used by replication.
+}
 
-	// Persistent state (updated on stable storage before responding to RPCs).
+// persistentState is updated on stable storage before responding to RPCs (Figure 2).
+type persistentState struct {
 	currentTerm Term
 	votedFor    NodeID
-	log         []Entry
+	log         []Entry //nolint:unused // Figure 2, first index is 1; used by replication.
+}
 
-	// Volatile state.
+// volatileState is held in memory on all servers (Figure 2).
+type volatileState struct { //nolint:unused // Figure 2; used by replication.
 	commitIndex Index
 	lastApplied Index
 }
 
-// role is a sealed sum type: follower, candidate or leader.
-type role interface{ isRole() }
+// role is a sum type: follower, candidate or leader.
+//
+//sumtype:decl
+type role interface{ kind() Role }
 
 type follower struct{}
 
@@ -32,28 +40,18 @@ type leader struct {
 	matchIndex map[NodeID]Index
 }
 
-func (*follower) isRole()  {}
-func (*candidate) isRole() {}
-func (*leader) isRole()    {}
+func (*follower) kind() Role  { return RoleFollower }
+func (*candidate) kind() Role { return RoleCandidate }
+func (*leader) kind() Role    { return RoleLeader }
 
 // Role returns the current role.
-func (n *node) Role() Role {
-	switch n.role.(type) {
-	case *follower:
-		return RoleFollower
-	case *candidate:
-		return RoleCandidate
-	case *leader:
-		return RoleLeader
-	}
-	return RoleFollower
-}
+func (n *node) Role() Role { return n.role.kind() }
 
 // becomeFollower steps down to follower in term, following lead (may be None).
 func (n *node) becomeFollower(term Term, lead NodeID) {
 	n.role = &follower{}
-	n.currentTerm = term
-	n.votedFor = None
+	n.persistent.currentTerm = term
+	n.persistent.votedFor = None
 	n.lead = lead
 	// n.elapsed = 0
 }
@@ -61,8 +59,8 @@ func (n *node) becomeFollower(term Term, lead NodeID) {
 // becomeCandidate starts a new election: increments term and votes for itself (§5.2).
 func (n *node) becomeCandidate() {
 	n.role = &candidate{votes: map[NodeID]bool{n.id: true}}
-	n.currentTerm++
-	n.votedFor = n.id
+	n.persistent.currentTerm++
+	n.persistent.votedFor = n.id
 	n.lead = None
 	// n.elapsed = 0
 }
