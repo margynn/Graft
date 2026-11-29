@@ -6,6 +6,34 @@ import (
 	"testing"
 )
 
+func TestAppendEntriesPartialRPCDoesNotDecreaseCommit(t *testing.T) {
+	t.Parallel()
+
+	n := newNodeState(1, nil, 0)
+	entries := []Entry{
+		{Index: 1, Term: 1},
+		{Index: 2, Term: 1},
+		{Index: 3, Term: 1},
+	}
+	n.persistent.log = raftLog{entries: slices.Clone(entries)}
+	n.volatile.commitIndex = 2
+
+	// The leader has committed through 3, but this batch only confirms entry 1.
+	// Preserve the already committed prefix without committing the unconfirmed tail.
+	if !n.appendEntries(&AppendEntries{
+		Entries:      entries[:1],
+		LeaderCommit: 3,
+	}) {
+		t.Fatal("rejected a valid partial RPC")
+	}
+	if got := n.volatile.commitIndex; got != 2 {
+		t.Fatalf("commitIndex = %d, want 2", got)
+	}
+	if !reflect.DeepEqual(n.persistent.log.entries, entries) {
+		t.Fatal("partial RPC changed the matching log")
+	}
+}
+
 func TestAppendEntriesRejectsInvalidIndices(t *testing.T) {
 	t.Parallel()
 

@@ -11,10 +11,13 @@ func (n *nodeState) appendEntries(m *AppendEntries) bool {
 	}
 	n.persistent.log.appendEntries(m.Entries)
 
-	if m.LeaderCommit > n.volatile.commitIndex {
-		indexLastNewEntry := m.PrevLogIndex + Index(len(m.Entries))
-		n.volatile.commitIndex = min(m.LeaderCommit, indexLastNewEntry)
-	}
+	// A partial RPC confirms only its covered prefix. It must neither commit
+	// an unconfirmed suffix nor undo entries already known to be committed.
+	indexLastNewEntry := m.PrevLogIndex + Index(len(m.Entries))
+	n.volatile.commitIndex = max(
+		n.volatile.commitIndex,
+		min(m.LeaderCommit, indexLastNewEntry),
+	)
 
 	return true
 }
