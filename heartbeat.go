@@ -22,7 +22,8 @@ func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
 	if m.Term < n.persistent.currentTerm {
 		return []Output{
 			n.send(from, &AppendEntriesResponse{
-				Term: n.persistent.currentTerm,
+				Term:    n.persistent.currentTerm,
+				Success: false,
 			}),
 		}
 	}
@@ -37,4 +38,16 @@ func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
 			Success: n.appendEntries(m),
 		}),
 	}
+}
+
+// onAppendEntriesResponse records the peer as active for CheckQuorum. Any response of the
+// current term counts, success or not: it proves the peer is reachable. Replication
+// (nextIndex, matchIndex, commit) comes next.
+func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesResponse) []Output {
+	l, ok := n.role.(*leader)
+	if !ok || m.Term != n.persistent.currentTerm {
+		return nil // no longer leader, or late reply to an older leadership
+	}
+	l.recentActive[from] = struct{}{}
+	return nil
 }

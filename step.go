@@ -32,11 +32,18 @@ func (n *nodeState) hardState() PersistState {
 // pre-vote when the randomized election timeout expires (§5.2, thesis §9.6). A candidate
 // that has not won in time polls again rather than bumping its term blindly.
 func (n *nodeState) onTick() []Output {
-	switch n.role.(type) {
+	n.elapsed++
+	switch r := n.role.(type) {
 	case *leader:
+		// Every ElectionTicks: the window followers use to give up on a silent leader.
+		if n.elapsed >= ElectionTicks {
+			if ok := n.checkQuorum(r); !ok {
+				return nil // stepped down: stop heartbeating
+			}
+		}
 		return n.heartbeat()
+
 	case *follower, *preCandidate, *candidate:
-		n.elapsed++
 		if n.elapsed >= n.electionTimeout {
 			return n.preCampaign()
 		}
@@ -69,7 +76,7 @@ func (n *nodeState) onReceive(env Envelope) []Output {
 	case *AppendEntries:
 		return n.onAppendEntries(env.From, m)
 	case *AppendEntriesResponse:
-		return nil // not implemented yet
+		return n.onAppendEntriesResponse(env.From, m)
 	}
 	return nil
 }

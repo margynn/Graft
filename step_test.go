@@ -128,3 +128,37 @@ func TestStepDropsMisrouted(t *testing.T) {
 		t.Fatalf("out=%v role=%s term=%d", out, n.role.kind(), n.persistent.currentTerm)
 	}
 }
+
+func TestStepCheckQuorum(t *testing.T) {
+	t.Parallel()
+
+	// One response in the window keeps a 3-node leader (2/3 with self).
+	n := leaderAt(2)
+	n.step(recv(2, &AppendEntriesResponse{Term: 2}))
+	for range ElectionTicks {
+		n.step(&Tick{})
+	}
+	if n.role.kind() != RoleLeader {
+		t.Fatalf("with quorum: role=%s, want leader", n.role.kind())
+	}
+
+	// No response in the next window: step down, same term, nothing persisted.
+	var out []Output
+	for range ElectionTicks {
+		out = n.step(&Tick{})
+	}
+	if n.role.kind() != RoleFollower || n.persistent.currentTerm != 2 || out != nil {
+		t.Fatalf("without quorum: role=%s term=%d out=%v",
+			n.role.kind(), n.persistent.currentTerm, out)
+	}
+}
+
+func TestStepCheckQuorumIgnoresStaleResponse(t *testing.T) {
+	t.Parallel()
+
+	n := leaderAt(2)
+	n.step(recv(2, &AppendEntriesResponse{Term: 1}))
+	if l := n.role.(*leader); len(l.recentActive) != 0 {
+		t.Fatalf("stale response counted: %v", l.recentActive)
+	}
+}

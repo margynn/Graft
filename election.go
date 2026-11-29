@@ -4,7 +4,8 @@ package graft
 // election timer expires: become pre-candidate (term and vote unchanged, nothing to
 // persist), then ask every peer whether it would vote for us at currentTerm+1. A node that
 // cannot win (partitioned, stale log) thus never bumps its term nor disrupts the leader.
-// A single-node cluster cannot be refused and goes straight to the real election.
+// A cluster configured with no peers (not an isolated node: its peers are still listed)
+// cannot be refused and goes straight to the real election.
 func (n *nodeState) preCampaign() []Output {
 	n.becomePreCandidate()
 	if n.quorum() == 1 {

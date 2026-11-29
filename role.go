@@ -44,8 +44,9 @@ type preCandidate struct {
 
 type leader struct {
 	// Volatile state on leaders (reinitialized after election).
-	nextIndex  map[NodeID]Index
-	matchIndex map[NodeID]Index
+	nextIndex    map[NodeID]Index
+	matchIndex   map[NodeID]Index
+	recentActive map[NodeID]struct{}
 }
 
 func (*follower) kind() Role     { return RoleFollower }

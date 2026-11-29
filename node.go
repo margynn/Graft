@@ -155,8 +155,9 @@ func (n *nodeState) becomeCandidate() {
 // becomeLeader takes leadership and initializes replication state (§5.3).
 func (n *nodeState) becomeLeader() {
 	l := &leader{
-		nextIndex:  make(map[NodeID]Index, len(n.peers)),
-		matchIndex: make(map[NodeID]Index, len(n.peers)),
+		nextIndex:    make(map[NodeID]Index, len(n.peers)),
+		matchIndex:   make(map[NodeID]Index, len(n.peers)),
+		recentActive: make(map[NodeID]struct{}, len(n.peers)),
 	}
 	for _, p := range n.peers {
 		l.nextIndex[p] = n.lastLogIndex() + 1
@@ -170,4 +171,18 @@ func (n *nodeState) becomeLeader() {
 // quorum is the majority size of the cluster, self included.
 func (n *nodeState) quorum() int {
 	return (len(n.peers)+1)/2 + 1
+}
+
+// checkQuorum reports whether a majority (self included) responded during the last
+// window; if not, the leader steps down (CheckQuorum, thesis §6.2). Same term: nothing to
+// persist, followers just stop receiving heartbeats and elect a new leader.
+func (n *nodeState) checkQuorum(l *leader) bool {
+	active := len(l.recentActive) + 1 // self
+	if active < n.quorum() {
+		n.becomeFollower(n.persistent.currentTerm, None) // same term: nothing to persist
+		return false
+	}
+	clear(l.recentActive) // start a new window
+	n.elapsed = 0
+	return true
 }

@@ -123,3 +123,17 @@ func TestLeaderFailure(t *testing.T) {
 		t.Fatalf("new leader %d@%d, old %d@%d", lead, c.Node(lead).Term(), old, term)
 	}
 }
+
+// TestCheckQuorumIsolatedLeaderStepsDown: a leader cut off from the majority steps down
+// by itself instead of believing it is leader forever.
+func TestCheckQuorumIsolatedLeaderStepsDown(t *testing.T) {
+	t.Parallel()
+
+	c := newCluster(t, 0)
+	lead := runUntilLeader(t, c)
+	c.Isolate(lead)
+	runTicks(c, 2*graft.ElectionTicks)
+	if r := c.Node(lead).Role(); r == graft.RoleLeader {
+		t.Fatalf("isolated leader %d still %s", lead, r)
+	}
+}
