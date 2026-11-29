@@ -1,4 +1,4 @@
 # rafttest
 
-Deterministic simulation harness: in-memory network (partitions, drops, reordering) driven by a seed.
-Checks Raft safety properties (Election Safety, Log Matching, Leader Completeness).
+Black-box simulation harness for graft, using only its public API.
+`Cluster`: instant in-order delivery, node isolation, seed-driven. Tests check Raft safety and liveness properties.
