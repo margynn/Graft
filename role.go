@@ -49,6 +49,25 @@ type leader struct {
 	recentActive map[NodeID]struct{}
 }
 
+// acknowledge records a valid confirmation from a known peer. Delayed or
+// duplicate successes must never undo confirmed progress.
+func (l *leader) acknowledge(from NodeID, index Index) {
+	l.matchIndex[from] = max(l.matchIndex[from], index)
+	l.nextIndex[from] = max(l.nextIndex[from], l.matchIndex[from]+1)
+}
+
+// backoff reduces the next index of a known peer, without crossing its confirmed
+// prefix. The current nextIndex must be >= 1. It reports whether progress changed.
+func (l *leader) backoff(from NodeID) bool {
+	next := l.nextIndex[from]
+	retry := max(next-1, l.matchIndex[from]+1)
+	if retry == next {
+		return false
+	}
+	l.nextIndex[from] = retry
+	return true
+}
+
 func (*follower) kind() Role     { return RoleFollower }
 func (*preCandidate) kind() Role { return RolePreCandidate }
 func (*candidate) kind() Role    { return RoleCandidate }

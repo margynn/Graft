@@ -9,20 +9,24 @@ func (n *nodeState) heartbeat() []Output {
 	}
 	out := make([]Output, 0, len(n.peers))
 	for _, p := range n.peers {
-		next := l.nextIndex[p]
-		if next == 0 || next > n.persistent.log.lastIndex()+1 {
-			panic("graft: follower nextIndex out of bounds")
-		}
-		prev := next - 1
-		out = append(out, n.send(p, &AppendEntries{
-			Entries:      n.persistent.log.fromIndex(next),
-			Term:         n.persistent.currentTerm,
-			PrevLogIndex: prev,
-			PrevLogTerm:  n.persistent.log.termAt(prev),
-			LeaderCommit: n.volatile.commitIndex,
-		}))
+		out = append(out, n.sendAppendEntries(p, l.nextIndex[p]))
 	}
 	return out
+}
+
+// sendAppendEntries builds a replication request starting at next for one peer.
+func (n *nodeState) sendAppendEntries(to NodeID, next Index) Output {
+	if next == 0 || next > n.persistent.log.lastIndex()+1 {
+		panic("graft: follower nextIndex out of bounds")
+	}
+	prev := next - 1
+	return n.send(to, &AppendEntries{
+		Entries:      n.persistent.log.fromIndex(next),
+		Term:         n.persistent.currentTerm,
+		PrevLogIndex: prev,
+		PrevLogTerm:  n.persistent.log.termAt(prev),
+		LeaderCommit: n.volatile.commitIndex,
+	})
 }
 
 // onAppendEntries handles heartbeats and replication alike (§5.3): first recognize the
@@ -57,26 +61,58 @@ func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
 	}
 }
 
-// onAppendEntriesResponse records the peer as active for CheckQuorum. Any response of the
-// current term counts, success or not: it proves the peer is reachable. Replication
-// (nextIndex, matchIndex, commit) comes next.
+// onAppendEntriesResponse advances replication and commit progress. Any response
+// from a peer in the current term counts for CheckQuorum, including a rejection.
 func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesResponse) []Output {
 	l, ok := n.role.(*leader)
 	if !ok || m.Term != n.persistent.currentTerm {
 		return nil // no longer leader, or late reply to an older leadership
 	}
+	_, known := l.nextIndex[from]
+	if !known {
+		return nil
+	}
 	l.recentActive[from] = struct{}{}
 
-	// l.
-	/*
-		• If successful: update nextIndex and matchIndex for
-		follower (§5.3)
-		• If AppendEntries fails because of log inconsistency:
-		decrement nextIndex and retry (§5.3)
-		• If there exists an N such that N > commitIndex, a majority
-		of matchIndex[i] ≥ N, and log[N].term == currentTerm:
-		set commitIndex = N (§5.3, §5.4)
-	*/
+	var out []Output
+	if m.Success {
+		// Ignore an invalid acknowledgement from a peer rather than crashing
+		// the leader: a response cannot confirm entries absent from our log.
+		if m.MatchIndex > n.persistent.log.lastIndex() {
+			return nil
+		}
+		l.acknowledge(from, m.MatchIndex)
+	} else if l.backoff(from) {
+		// Retry only after a real backoff, avoiding a rejection loop at the
+		// lower bound. Delayed rejections may cause redundant retransmission.
+		out = append(out, n.sendAppendEntries(from, l.nextIndex[from]))
+	}
 
-	return nil
+	n.advanceCommit()
+	return out
+}
+
+// advanceCommit commits the highest eligible index replicated on a majority.
+func (n *nodeState) advanceCommit() {
+	l, ok := n.role.(*leader)
+	if !ok {
+		return
+	}
+	for index := n.persistent.log.lastIndex(); index > n.volatile.commitIndex; index-- {
+		// Only a current-term entry can be committed by counting replicas;
+		// committing it also commits its entire prefix (§5.4.2).
+		if n.persistent.log.termAt(index) != n.persistent.currentTerm {
+			continue
+		}
+		count := 1 // The leader itself holds every entry in its log.
+		for _, peer := range n.peers {
+			if l.matchIndex[peer] >= index {
+				count++
+			}
+		}
+		if count >= n.quorum() {
+			n.volatile.commitIndex = index
+			break // Descending traversal found the highest eligible index.
+		}
+	}
 }

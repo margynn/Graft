@@ -1,9 +1,190 @@
 package graft
 
 import (
+	"maps"
 	"reflect"
 	"testing"
 )
+
+func TestAppendEntriesResponseProgress(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		next, match         Index
+		responses           []AppendEntriesResponse
+		wantNext, wantMatch Index
+		wantRetries         int
+	}{
+		"zero success": {
+			next:      1,
+			responses: []AppendEntriesResponse{{Success: true}},
+			wantNext:  1,
+		},
+		"success": {
+			next:      3,
+			responses: []AppendEntriesResponse{{Success: true, MatchIndex: 2}},
+			wantNext:  3,
+			wantMatch: 2,
+		},
+		"reordered successes": {
+			next: 3,
+			responses: []AppendEntriesResponse{
+				{Success: true, MatchIndex: 2},
+				{Success: true, MatchIndex: 1},
+				{Success: true, MatchIndex: 2},
+			},
+			wantNext:  3,
+			wantMatch: 2,
+		},
+		"repeated rejections": {
+			next:        3,
+			responses:   []AppendEntriesResponse{{}, {}, {}},
+			wantNext:    1,
+			wantRetries: 2,
+		},
+		"rejection after success": {
+			next:      3,
+			responses: []AppendEntriesResponse{{Success: true, MatchIndex: 2}, {}},
+			wantNext:  3,
+			wantMatch: 2,
+		},
+		"confirmed lower bound": {
+			next:        3,
+			match:       1,
+			responses:   []AppendEntriesResponse{{}, {}},
+			wantNext:    2,
+			wantMatch:   1,
+			wantRetries: 1,
+		},
+		"ack beyond log": {
+			next:      3,
+			responses: []AppendEntriesResponse{{Success: true, MatchIndex: 3}},
+			wantNext:  3,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			n := leaderAt(2)
+			n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 2}}}
+			l := n.role.(*leader)
+			l.nextIndex[2], l.matchIndex[2] = tt.next, tt.match
+			retries := 0
+			for _, response := range tt.responses {
+				response.Term = 2
+				out := n.onAppendEntriesResponse(2, &response)
+				retries += len(out)
+				for _, output := range out {
+					send := output.(*Send)
+					m := send.Message.(*AppendEntries)
+					if send.To != 2 || m.PrevLogIndex != l.nextIndex[2]-1 ||
+						!m.hasContiguousEntries() {
+						t.Fatalf("invalid targeted retry: %+v", send)
+					}
+				}
+			}
+			if l.nextIndex[2] != tt.wantNext || l.matchIndex[2] != tt.wantMatch ||
+				retries != tt.wantRetries {
+				t.Fatalf(
+					"next=%d match=%d retries=%d; want %d %d %d",
+					l.nextIndex[2], l.matchIndex[2], retries,
+					tt.wantNext, tt.wantMatch, tt.wantRetries,
+				)
+			}
+		})
+	}
+}
+
+func TestAdvanceCommit(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		peers        []NodeID
+		terms        []Term
+		matches      map[NodeID]Index
+		commit, want Index
+	}{
+		"last entry with leader majority": {
+			peers:   []NodeID{2, 3},
+			terms:   []Term{1, 2},
+			matches: map[NodeID]Index{2: 2},
+			want:    2,
+		},
+		"no majority": {
+			peers: []NodeID{2, 3},
+			terms: []Term{2},
+		},
+		"five nodes majority": {
+			peers:   []NodeID{2, 3, 4, 5},
+			terms:   []Term{1, 2},
+			matches: map[NodeID]Index{2: 2, 3: 2},
+			want:    2,
+		},
+		"five nodes insufficient": {
+			peers:   []NodeID{2, 3, 4, 5},
+			terms:   []Term{2},
+			matches: map[NodeID]Index{2: 1},
+		},
+		"old term cannot commit directly": {
+			peers:   []NodeID{2, 3},
+			terms:   []Term{1},
+			matches: map[NodeID]Index{2: 1, 3: 1},
+		},
+		"commit never decreases": {
+			peers:  []NodeID{2, 3},
+			terms:  []Term{1, 2},
+			commit: 1,
+			want:   1,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			n := newNodeState(1, tt.peers, 0)
+			n.persistent.currentTerm = 2
+			for i, term := range tt.terms {
+				n.persistent.log.appendEntries([]Entry{{Index: Index(i + 1), Term: term}})
+			}
+			n.becomeLeader()
+			n.volatile.commitIndex = tt.commit
+			l := n.role.(*leader)
+			maps.Copy(l.matchIndex, tt.matches)
+			n.advanceCommit()
+			if n.volatile.commitIndex != tt.want {
+				t.Fatalf("commit = %d, want %d", n.volatile.commitIndex, tt.want)
+			}
+		})
+	}
+}
+
+func TestAdvanceCommitNonLeader(t *testing.T) {
+	t.Parallel()
+
+	n := newNodeState(1, nil, 0)
+	n.persistent.currentTerm = 2
+	n.persistent.log.appendEntries([]Entry{{Index: 1, Term: 2}})
+	n.advanceCommit()
+	if n.volatile.commitIndex != 0 {
+		t.Fatal("non-leader advanced commit")
+	}
+}
+
+func TestAppendEntriesResponseAdvancesCommit(t *testing.T) {
+	t.Parallel()
+
+	n := leaderAt(2)
+	n.persistent.log.appendEntries([]Entry{{Index: 1, Term: 2}})
+	n.onAppendEntriesResponse(2, &AppendEntriesResponse{
+		Term: 2, Success: true, MatchIndex: 1,
+	})
+	if n.volatile.commitIndex != 1 {
+		t.Fatalf("commit = %d, want 1", n.volatile.commitIndex)
+	}
+}
 
 func TestHeartbeat(t *testing.T) {
 	t.Parallel()
@@ -104,6 +285,36 @@ func TestHeartbeatInvalidNextIndex(t *testing.T) {
 				}
 			}()
 			n.heartbeat()
+		})
+	}
+}
+
+func TestAppendEntriesResponseIgnored(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		from     NodeID
+		term     Term
+		follower bool
+	}{
+		"unknown peer": {from: 99, term: 2},
+		"old term":     {from: 2, term: 1},
+		"not leader":   {from: 2, term: 2, follower: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			n := leaderAt(2)
+			l := n.role.(*leader)
+			if tt.follower {
+				n.becomeFollower(2, 3)
+			}
+			out := n.onAppendEntriesResponse(tt.from, &AppendEntriesResponse{Term: tt.term})
+			if len(out) != 0 || len(l.recentActive) != 0 ||
+				l.nextIndex[2] != 1 || len(l.nextIndex) != 2 {
+				t.Fatal("ignored response changed replication or activity tracking")
+			}
 		})
 	}
 }
