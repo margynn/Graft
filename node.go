@@ -80,7 +80,7 @@ type nodeState struct {
 
 // persistentState is updated on stable storage before responding to RPCs (Figure 2).
 type persistentState struct {
-	log         []Entry // first index is 1
+	log         raftLog
 	currentTerm Term
 	votedFor    NodeID
 }
@@ -107,20 +107,6 @@ func newNodeState(id NodeID, peers []NodeID, seed uint64) *nodeState {
 func (n *nodeState) resetTimer() {
 	n.elapsed = 0
 	n.electionTimeout = ElectionTicks + n.rng.IntN(ElectionTicks)
-}
-
-func (n *nodeState) lastLogIndex() Index {
-	if len(n.persistent.log) == 0 {
-		return 0
-	}
-	return n.persistent.log[len(n.persistent.log)-1].Index
-}
-
-func (n *nodeState) lastLogTerm() Term {
-	if len(n.persistent.log) == 0 {
-		return 0
-	}
-	return n.persistent.log[len(n.persistent.log)-1].Term
 }
 
 // becomeFollower steps down to follower in term, following lead (may be None).
@@ -160,7 +146,7 @@ func (n *nodeState) becomeLeader() {
 		recentActive: make(map[NodeID]struct{}, len(n.peers)),
 	}
 	for _, p := range n.peers {
-		l.nextIndex[p] = n.lastLogIndex() + 1
+		l.nextIndex[p] = n.persistent.log.lastIndex() + 1
 		l.matchIndex[p] = 0
 	}
 	n.role = l

@@ -74,7 +74,9 @@ func TestRequestVote(t *testing.T) {
 			true,
 		},
 		{
-			"log behind", func(n *nodeState) { n.persistent.log = []Entry{{Term: 1, Index: 1}} },
+			"log behind", func(n *nodeState) {
+				n.persistent.log = raftLog{entries: []Entry{{Term: 1, Index: 1}}}
+			},
 			RequestVote{Term: 2},
 			false,
 		},

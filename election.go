@@ -15,8 +15,8 @@ func (n *nodeState) preCampaign() []Output {
 	for _, p := range n.peers {
 		out = append(out, n.send(p, &PreVote{
 			Term:         n.persistent.currentTerm + 1,
-			LastLogIndex: n.lastLogIndex(),
-			LastLogTerm:  n.lastLogTerm(),
+			LastLogIndex: n.persistent.log.lastIndex(),
+			LastLogTerm:  n.persistent.log.lastTerm(),
 		}))
 	}
 	return out
@@ -36,8 +36,8 @@ func (n *nodeState) campaign() []Output {
 	for _, p := range n.peers {
 		out = append(out, n.send(p, &RequestVote{
 			Term:         n.persistent.currentTerm,
-			LastLogIndex: n.lastLogIndex(),
-			LastLogTerm:  n.lastLogTerm(),
+			LastLogIndex: n.persistent.log.lastIndex(),
+			LastLogTerm:  n.persistent.log.lastTerm(),
 		}))
 	}
 	return out
@@ -94,10 +94,10 @@ func (n *nodeState) onRequestVoteResponse(from NodeID, m *RequestVoteResponse) [
 //	ours:      terms [1,1,2]      last = (term 2, index 3)
 //	candidate: terms [1,1,1,1,1]  last = (term 1, index 5)  → not up to date
 func (n *nodeState) isUpToDate(term Term, index Index) bool {
-	if term != n.lastLogTerm() {
-		return term > n.lastLogTerm()
+	if term != n.persistent.log.lastTerm() {
+		return term > n.persistent.log.lastTerm()
 	}
-	return index >= n.lastLogIndex()
+	return index >= n.persistent.log.lastIndex()
 }
 
 // onPreVote answers "would you vote for me at m.Term?" (thesis §9.6). It never changes
