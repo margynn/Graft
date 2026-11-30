@@ -56,11 +56,18 @@ func (l *leader) acknowledge(from NodeID, index Index) {
 	l.nextIndex[from] = max(l.nextIndex[from], l.matchIndex[from]+1)
 }
 
-// backoff reduces the next index of a known peer, without crossing its confirmed
-// prefix. The current nextIndex must be >= 1. It reports whether progress changed.
-func (l *leader) backoff(from NodeID) bool {
+// backoff moves the next index of a known peer back to hint (from retryIndex) after a
+// rejection. The current nextIndex must be >= 1. It reports whether progress changed.
+//
+// hint comes from the network and may be stale or wrong, so it is clamped to
+// [matchIndex+1, next-1]:
+//   - at most next-1: a rejection only moves nextIndex back; only an ack advances it.
+//     A delayed rejection of an older request (hint >= next) still steps back by one.
+//   - at least matchIndex+1: never resend a prefix the peer already confirmed. This also
+//     covers hint 0 (no hint), keeping nextIndex >= 1 for sendAppendEntries.
+func (l *leader) backoff(from NodeID, hint Index) bool {
 	next := l.nextIndex[from]
-	retry := max(next-1, l.matchIndex[from]+1)
+	retry := max(min(next-1, hint), l.matchIndex[from]+1)
 	if retry == next {
 		return false
 	}

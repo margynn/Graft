@@ -20,13 +20,17 @@ func (n *nodeState) sendAppendEntries(to NodeID, next Index) Output {
 		panic("graft: follower nextIndex out of bounds")
 	}
 	prev := next - 1
-	return n.send(to, &AppendEntries{
+	message := AppendEntries{
 		Entries:      n.persistent.log.entriesFrom(next, MaxBytesPerMsg),
 		Term:         n.persistent.currentTerm,
 		PrevLogIndex: prev,
 		PrevLogTerm:  n.persistent.log.termAt(prev),
 		LeaderCommit: n.volatile.commitIndex,
-	})
+	}
+	if !message.hasContiguousEntries() {
+		panic("graft: leader has non contiguous log entries")
+	}
+	return n.send(to, &message)
 }
 
 // onAppendEntries handles heartbeats and replication alike (§5.3): first recognize the
@@ -36,29 +40,21 @@ func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
 	if m.Term < n.persistent.currentTerm {
 		return []Output{
 			n.send(from, &AppendEntriesResponse{
-				Term:       n.persistent.currentTerm,
-				MatchIndex: 0,
-				Success:    false,
+				Term:    n.persistent.currentTerm,
+				Success: false,
 			}),
 		}
 	}
 	// Same term as ours (onReceive already stepped down on higher terms): the sender is
 	// the legitimate leader. Candidates give up; everyone records it and resets the timer.
 	n.becomeFollower(m.Term, from)
-	var matchIndex Index
-	written, success := n.appendEntries(m)
-	if success {
-		matchIndex = m.PrevLogIndex + Index(len(m.Entries))
-	}
+	written, resp := n.appendEntries(m)
 
 	// 2. Log: consistency check, append, commit. New entries are persisted before the reply.
 	return append(
 		n.persistEntries(written),
-		n.send(from, &AppendEntriesResponse{
-			Term:       n.persistent.currentTerm,
-			MatchIndex: matchIndex,
-			Success:    success,
-		}))
+		n.send(from, &resp),
+	)
 }
 
 // onAppendEntriesResponse advances replication and commit progress. Any response
@@ -82,10 +78,16 @@ func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesRespons
 			return nil
 		}
 		l.acknowledge(from, m.MatchIndex)
-	} else if l.backoff(from) {
-		// Retry only after a real backoff, avoiding a rejection loop at the
-		// lower bound. Delayed rejections may cause redundant retransmission.
-		out = append(out, n.sendAppendEntries(from, l.nextIndex[from]))
+	} else {
+		// Fast backoff: the leader turns the follower's hint into a retry index using its
+		// own log (retryIndex), then backoff clamps it to safe bounds. A rejection
+		// without hint (ConflictIndex 0) falls back to just after the confirmed prefix.
+		retry := n.persistent.log.retryIndex(m.ConflictIndex, m.ConflictTerm)
+		if l.backoff(from, retry) {
+			// Retry only after a real backoff, avoiding a rejection loop at the
+			// lower bound. Delayed rejections may cause redundant retransmission.
+			out = append(out, n.sendAppendEntries(from, l.nextIndex[from]))
+		}
 	}
 
 	n.advanceCommit()

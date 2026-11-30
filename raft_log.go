@@ -27,6 +27,48 @@ func (l *raftLog) matches(index Index, term Term) bool {
 	return index <= Index(len(l.entries)) && l.entries[index-1].Term == term
 }
 
+// conflictHint is the follower side of fast backoff (§5.3, end of section). After a
+// failed matches(index, term), it tells the leader where to retry, so the leader skips a
+// whole term per round trip instead of a single entry. Call only when !matches.
+//
+// The follower cannot know its last valid index: validity depends on the leader's log.
+// It only describes its own log, as (ConflictIndex, ConflictTerm):
+//   - log too short (no entry at index): (lastIndex+1, 0). Everything after our last
+//     entry is missing, so retry right after it.
+//   - entry at index has another term T: (first index of T, T). Our whole term T is
+//     suspect: the leader either holds T too (see retryIndex) or skips it entirely.
+//
+// ConflictIndex is always the next nextIndex to try, and is >= 1.
+func (l *raftLog) conflictHint(index Index) (Index, Term) {
+	if index > l.lastIndex() {
+		return l.lastIndex() + 1, 0
+	}
+	// Walk back to the first entry of the conflicting term. Index 0 (term 0) is never
+	// reached: matches(0, 0) always succeeds, so a conflict implies index >= 1.
+	t := l.termAt(index)
+	for index > 1 && l.termAt(index-1) == t {
+		index--
+	}
+	return index, t
+}
+
+// retryIndex is the leader side of fast backoff: it turns a follower's conflictHint into
+// the nextIndex to retry. The result is not bounded; leader.backoff clamps it.
+//
+// Log Matching (§5.3): same index and term imply identical logs up to that index. So if
+// the leader also holds conflictTerm, both logs agree up to the leader's last entry of
+// that term, and the leader retries right after it, without resending shared entries.
+// Otherwise the follower's whole term is wrong and the leader retries at its start.
+func (l *raftLog) retryIndex(conflictIndex Index, conflictTerm Term) Index {
+	if conflictTerm == 0 {
+		return conflictIndex // follower log too short: retry right after its last entry
+	}
+	if last := l.lastIndexOf(conflictTerm); last != 0 {
+		return last + 1 // both hold conflictTerm: retry after our last entry of it
+	}
+	return conflictIndex // we never had conflictTerm: skip the follower's whole term
+}
+
 // termAt returns the term at index, including the virtual entry at index 0.
 // index must not exceed lastIndex().
 func (l *raftLog) termAt(index Index) Term {
@@ -34,6 +76,17 @@ func (l *raftLog) termAt(index Index) Term {
 		return 0
 	}
 	return l.entries[index-1].Term
+}
+
+// lastIndexOf returns the last index holding term, or 0 if term is absent. term must not
+// be 0: index 0 is virtual and never returned. Scans from the end, where recent terms are.
+func (l *raftLog) lastIndexOf(term Term) Index {
+	for i := l.lastIndex(); i > 0; i-- {
+		if l.termAt(i) == term {
+			return i
+		}
+	}
+	return 0
 }
 
 // fromIndex returns a view of the suffix starting at index.

@@ -20,10 +20,10 @@ func TestAppendEntriesPartialRPCDoesNotDecreaseCommit(t *testing.T) {
 
 	// The leader has committed through 3, but this batch only confirms entry 1.
 	// Preserve the already committed prefix without committing the unconfirmed tail.
-	if _, ok := n.appendEntries(&AppendEntries{
+	if _, resp := n.appendEntries(&AppendEntries{
 		Entries:      entries[:1],
 		LeaderCommit: 3,
-	}); !ok {
+	}); !resp.Success {
 		t.Fatal("rejected a valid partial RPC")
 	}
 	if got := n.volatile.commitIndex; got != 2 {
@@ -80,12 +80,12 @@ func TestAppendEntriesRejectsInvalidIndices(t *testing.T) {
 			n.persistent.log = raftLog{entries: slices.Clone(wantLog)}
 			n.volatile.commitIndex = 1
 
-			if _, ok := n.appendEntries(&AppendEntries{
+			if _, resp := n.appendEntries(&AppendEntries{
 				PrevLogIndex: 1,
 				PrevLogTerm:  1,
 				Entries:      tt.entries,
 				LeaderCommit: 3,
-			}); ok {
+			}); resp.Success {
 				t.Fatal("accepted invalid indices")
 			}
 			if !reflect.DeepEqual(n.persistent.log.entries, wantLog) {
@@ -220,8 +220,8 @@ func TestAppendEntries(t *testing.T) {
 			n := newNodeState(1, nil, 0)
 			n.persistent.log = raftLog{entries: slices.Clone(tt.log)}
 			n.volatile.commitIndex = tt.commit
-			if _, got := n.appendEntries(&tt.message); got != tt.wantOK {
-				t.Fatalf("success = %v, want %v", got, tt.wantOK)
+			if _, resp := n.appendEntries(&tt.message); resp.Success != tt.wantOK {
+				t.Fatalf("success = %v, want %v", resp.Success, tt.wantOK)
 			}
 			if !reflect.DeepEqual(n.persistent.log.entries, tt.wantLog) {
 				t.Errorf("log = %+v, want %+v", n.persistent.log.entries, tt.wantLog)
@@ -314,6 +314,38 @@ func TestStepFollowerEmitsCommitOnAdvance(t *testing.T) {
 	for _, o := range n.step(recv(2, m)) {
 		if _, ok := o.(*Commit); ok {
 			t.Fatalf("unexpected Commit without advance: %+v", o)
+		}
+	}
+}
+
+func TestAppendEntriesConflictHint(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name      string
+		prevIndex Index
+		prevTerm  Term
+		wantIndex Index
+		wantTerm  Term
+	}{
+		{"too short", 10, 3, 7, 0},
+		{"term mismatch", 5, 3, 3, 2},
+	} {
+		n := newNodeState(1, nil, 0)
+		n.persistent.log = log112223()
+		_, resp := n.appendEntries(&AppendEntries{
+			PrevLogIndex: tt.prevIndex,
+			PrevLogTerm:  tt.prevTerm,
+		})
+		if resp.Success || resp.ConflictIndex != tt.wantIndex || resp.ConflictTerm != tt.wantTerm {
+			t.Errorf(
+				"%s: success=%v hint=(%d, %d), want false (%d, %d)",
+				tt.name,
+				resp.Success,
+				resp.ConflictIndex,
+				resp.ConflictTerm,
+				tt.wantIndex,
+				tt.wantTerm,
+			)
 		}
 	}
 }

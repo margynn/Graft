@@ -36,11 +36,27 @@ func TestAppendEntriesResponseProgress(t *testing.T) {
 			wantNext:  3,
 			wantMatch: 2,
 		},
-		"repeated rejections": {
+		// No hint (ConflictIndex 0): fall back to just after the confirmed prefix at once.
+		"repeated rejections without hint": {
 			next:        3,
 			responses:   []AppendEntriesResponse{{}, {}, {}},
 			wantNext:    1,
-			wantRetries: 2,
+			wantRetries: 1,
+		},
+		// Follower log too short: retry right after its last entry.
+		"rejection with short log hint": {
+			next:        3,
+			responses:   []AppendEntriesResponse{{ConflictIndex: 2}},
+			wantNext:    2,
+			wantRetries: 1,
+		},
+		// Follower conflicts with term 1, which the leader holds up to index 1: both logs
+		// agree through index 1, so retry at 2 rather than at the follower's ConflictIndex.
+		"rejection with conflict term known by leader": {
+			next:        3,
+			responses:   []AppendEntriesResponse{{ConflictIndex: 1, ConflictTerm: 1}},
+			wantNext:    2,
+			wantRetries: 1,
 		},
 		"rejection after success": {
 			next:      3,
@@ -354,5 +370,50 @@ func TestFigure8OldTermEntryNotCommittedByCount(t *testing.T) {
 	n.step(recv(2, &AppendEntriesResponse{Term: 4, MatchIndex: 2, Success: true}))
 	if n.volatile.commitIndex != 2 {
 		t.Fatalf("commitIndex = %d, want 2", n.volatile.commitIndex)
+	}
+}
+
+// A follower that diverged over several terms catches up in one round trip per
+// conflicting term, instead of one per conflicting entry.
+func TestConflictHintCatchUp(t *testing.T) {
+	t.Parallel()
+
+	withTerms := func(terms ...Term) raftLog {
+		entries := make([]Entry, len(terms))
+		for i, term := range terms {
+			entries[i] = Entry{Index: Index(i + 1), Term: term}
+		}
+		return raftLog{entries: entries}
+	}
+	leaderNode := leaderAt(6)
+	leaderNode.persistent.log = withTerms(1, 1, 4, 4, 4, 4, 5, 5, 5, 5)
+	l := leaderNode.role.(*leader)
+	l.nextIndex[2] = leaderNode.persistent.log.lastIndex() + 1
+	follower := newNodeState(2, []NodeID{1, 3}, 0)
+	follower.persistent.log = withTerms(1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3)
+
+	// Expected: prev=10 rejected (term 3 starts at 6), prev=5 rejected (term 2 starts
+	// at 3), prev=2 accepted. Without hints it would take 9 round trips.
+	request, _ := leaderNode.sendAppendEntries(2, l.nextIndex[2]).(*Send)
+	rounds := 0
+	for request != nil {
+		rounds++
+		var response *AppendEntriesResponse
+		for _, o := range follower.onAppendEntries(1, request.Message.(*AppendEntries)) {
+			if s, ok := o.(*Send); ok {
+				response = s.Message.(*AppendEntriesResponse)
+			}
+		}
+		request = nil
+		for _, o := range leaderNode.onAppendEntriesResponse(2, response) {
+			request = o.(*Send)
+		}
+	}
+	if rounds != 3 {
+		t.Errorf("rounds = %d, want 3", rounds)
+	}
+	if !reflect.DeepEqual(follower.persistent.log.entries, leaderNode.persistent.log.entries) {
+		t.Errorf("follower log = %v, want %v",
+			follower.persistent.log.entries, leaderNode.persistent.log.entries)
 	}
 }

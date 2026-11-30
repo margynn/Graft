@@ -187,3 +187,82 @@ func TestRaftLogAppendEntries(t *testing.T) {
 		})
 	}
 }
+
+// log112223 is a follower or leader log with terms [1, 1, 2, 2, 2, 3] at indices 1..6.
+func log112223() raftLog {
+	terms := []Term{1, 1, 2, 2, 2, 3}
+	entries := make([]Entry, len(terms))
+	for i, term := range terms {
+		entries[i] = Entry{Index: Index(i + 1), Term: term}
+	}
+	return raftLog{entries: entries}
+}
+
+func TestRaftLogConflictHint(t *testing.T) {
+	t.Parallel()
+	l := log112223()
+	for _, tt := range []struct {
+		name      string
+		index     Index
+		wantIndex Index
+		wantTerm  Term
+	}{
+		// Too short: no term to report, retry right after our last entry.
+		{"beyond last", 10, 7, 0},
+		{"just after last", 7, 7, 0},
+		// Conflict: report our term at index and where that term starts in our log.
+		{"middle of term", 4, 3, 2},
+		{"start of term", 3, 3, 2},
+		{"first term", 2, 1, 1},
+		{"last entry", 6, 6, 3},
+	} {
+		index, term := l.conflictHint(tt.index)
+		if index != tt.wantIndex || term != tt.wantTerm {
+			t.Errorf("%s: conflictHint(%d) = (%d, %d), want (%d, %d)",
+				tt.name, tt.index, index, term, tt.wantIndex, tt.wantTerm)
+		}
+	}
+
+	var empty raftLog
+	if index, term := empty.conflictHint(3); index != 1 || term != 0 {
+		t.Errorf("empty log: conflictHint(3) = (%d, %d), want (1, 0)", index, term)
+	}
+}
+
+func TestRaftLogLastIndexOf(t *testing.T) {
+	t.Parallel()
+	l := log112223()
+	for term, want := range map[Term]Index{1: 2, 2: 5, 3: 6, 4: 0} {
+		if got := l.lastIndexOf(term); got != want {
+			t.Errorf("lastIndexOf(%d) = %d, want %d", term, got, want)
+		}
+	}
+	var empty raftLog
+	if got := empty.lastIndexOf(1); got != 0 {
+		t.Errorf("empty log: lastIndexOf(1) = %d, want 0", got)
+	}
+}
+
+func TestRaftLogRetryIndex(t *testing.T) {
+	t.Parallel()
+	l := log112223() // leader log
+	for _, tt := range []struct {
+		name          string
+		conflictIndex Index
+		conflictTerm  Term
+		want          Index
+	}{
+		// Follower log too short: take its hint as is.
+		{"short follower log", 4, 0, 4},
+		// Leader holds the term: logs agree up to the leader's last entry of that term.
+		{"leader holds term", 3, 2, 6},
+		{"leader holds first term", 1, 1, 3},
+		// Leader never had the term: skip the follower's whole term.
+		{"leader lacks term", 4, 4, 4},
+	} {
+		if got := l.retryIndex(tt.conflictIndex, tt.conflictTerm); got != tt.want {
+			t.Errorf("%s: retryIndex(%d, %d) = %d, want %d",
+				tt.name, tt.conflictIndex, tt.conflictTerm, got, tt.want)
+		}
+	}
+}

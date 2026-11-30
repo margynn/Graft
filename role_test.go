@@ -59,24 +59,48 @@ func TestLeaderBackoff(t *testing.T) {
 
 	tests := map[string]struct {
 		next, match Index
+		hints       []Index // one backoff call per hint
 		wantNext    []Index
 		wantChanged []bool
 	}{
 		"successive backoffs": {
 			next:        3,
+			hints:       []Index{2, 1, 0},
 			wantNext:    []Index{2, 1, 1},
 			wantChanged: []bool{true, true, false},
 		},
 		"index one": {
 			next:        1,
+			hints:       []Index{0},
 			wantNext:    []Index{1},
 			wantChanged: []bool{false},
 		},
 		"confirmed prefix": {
 			next:        4,
 			match:       2,
+			hints:       []Index{3, 2},
 			wantNext:    []Index{3, 3},
 			wantChanged: []bool{true, false},
+		},
+		"jump to hint": {
+			next:        10,
+			match:       1,
+			hints:       []Index{4},
+			wantNext:    []Index{4},
+			wantChanged: []bool{true},
+		},
+		"hint above next is a delayed rejection": {
+			next:        5,
+			hints:       []Index{8},
+			wantNext:    []Index{4},
+			wantChanged: []bool{true},
+		},
+		"zero hint stops at confirmed prefix": {
+			next:        10,
+			match:       3,
+			hints:       []Index{0},
+			wantNext:    []Index{4},
+			wantChanged: []bool{true},
 		},
 	}
 	for name, tt := range tests {
@@ -88,7 +112,7 @@ func TestLeaderBackoff(t *testing.T) {
 				matchIndex: map[NodeID]Index{2: tt.match},
 			}
 			for i, want := range tt.wantNext {
-				if got := l.backoff(2); got != tt.wantChanged[i] {
+				if got := l.backoff(2, tt.hints[i]); got != tt.wantChanged[i] {
 					t.Errorf("backoff %d: changed=%v, want %v", i, got, tt.wantChanged[i])
 				}
 				if l.nextIndex[2] != want || l.matchIndex[2] != tt.match {

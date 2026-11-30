@@ -1,5 +1,7 @@
 package graft
 
+import "math"
+
 // Term is a Raft election term (§5.1).
 type Term uint64
 
@@ -119,7 +121,8 @@ type AppendEntries struct {
 func (m *AppendEntries) hasContiguousEntries() bool {
 	index := m.PrevLogIndex
 	for _, entry := range m.Entries {
-		if index == ^Index(0) || entry.Index != index+1 {
+		if index == Index(math.MaxUint64) ||
+			entry.Index != index+1 {
 			return false
 		}
 		index = entry.Index
@@ -130,10 +133,17 @@ func (m *AppendEntries) hasContiguousEntries() bool {
 // AppendEntriesResponse answers AppendEntries.
 // MatchIndex is not in Figure 2: it tells the leader which index was acknowledged,
 // since responses may be reordered or duplicated.
+// ConflictIndex and ConflictTerm are not in Figure 2 either: on a log mismatch they let
+// the leader skip a whole term per round trip (§5.3, end of section).
 type AppendEntriesResponse struct {
 	Term       Term
-	MatchIndex Index
 	Success    bool
+	MatchIndex Index // on success: last index known to match the leader's log
+	// On a log mismatch only, 0 otherwise. ConflictTerm is the follower's term at
+	// PrevLogIndex (0 if its log is too short); ConflictIndex is the next nextIndex to
+	// try: the first index of ConflictTerm, or lastIndex+1 if the log is too short.
+	ConflictTerm  Term
+	ConflictIndex Index
 }
 
 func (*RequestVote) Type() MessageType           { return MsgRequestVote }
