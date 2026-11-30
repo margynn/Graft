@@ -101,6 +101,7 @@ type PreVoteResponse struct {
 	VoteGranted bool
 }
 
+// Limit the size of AppendEntries messages over the wire.
 const MaxBytesPerMsg = 32 << 10 // 32 Kib
 
 // AppendEntries is sent by the leader (Envelope.From) to replicate entries; also a
