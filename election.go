@@ -29,8 +29,7 @@ func (n *nodeState) preCampaign() []Output {
 func (n *nodeState) campaign() []Output {
 	n.becomeCandidate()
 	if n.quorum() == 1 {
-		n.becomeLeader()
-		return nil
+		return n.takeLead()
 	}
 	out := make([]Output, 0, len(n.peers))
 	for _, p := range n.peers {
@@ -41,6 +40,20 @@ func (n *nodeState) campaign() []Output {
 		}))
 	}
 	return out
+}
+
+// lead takes leadership and appends a no-op entry (§5.4.2, thesis §6.4): entries from
+// earlier terms commit only with a current-term entry. Without it, they would wait for
+// the next client proposal. The heartbeat replicates it, since nextIndex points to it.
+func (n *nodeState) takeLead() []Output {
+	n.becomeLeader()
+	written := n.persistent.log.appendEntries([]Entry{{
+		Data:  nil,
+		Term:  n.persistent.currentTerm,
+		Index: n.persistent.log.lastIndex() + 1,
+	}})
+	n.advanceCommit() // single-node cluster: commits right away
+	return append(n.persistEntries(written), n.heartbeat()...)
 }
 
 // onRequestVote decides whether to vote for a candidate (§5.2, §5.4.1). The reply always
@@ -84,8 +97,7 @@ func (n *nodeState) onRequestVoteResponse(from NodeID, m *RequestVoteResponse) [
 		return nil
 	}
 	// Majority: become leader and assert it right away with heartbeats.
-	n.becomeLeader()
-	return n.heartbeat()
+	return n.takeLead()
 }
 
 // isUpToDate reports whether a log ending at (term, index) is at least as up to date as
