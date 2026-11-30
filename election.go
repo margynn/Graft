@@ -1,5 +1,7 @@
 package graft
 
+import "slices"
+
 // preCampaign polls peers before a real election (thesis §9.6). Triggered when the
 // election timer expires: become pre-candidate (term and vote unchanged, nothing to
 // persist), then ask every peer whether it would vote for us at currentTerm+1. A node that
@@ -42,7 +44,8 @@ func (n *nodeState) campaign() []Output {
 	return out
 }
 
-// lead takes leadership and appends a no-op entry (§5.4.2, thesis §6.4): entries from
+// takeLead takes leadership and appends a no-op entry (empty Data) (§5.4.2, thesis §6.4): entries
+// from
 // earlier terms commit only with a current-term entry. Without it, they would wait for
 // the next client proposal. The heartbeat replicates it, since nextIndex points to it.
 func (n *nodeState) takeLead() []Output {
@@ -53,7 +56,10 @@ func (n *nodeState) takeLead() []Output {
 		Index: n.persistent.log.lastIndex() + 1,
 	}})
 	n.advanceCommit() // single-node cluster: commits right away
-	return append(n.persistEntries(written), n.heartbeat()...)
+	return slices.Concat(
+		n.persistEntries(written),
+		n.heartbeat(),
+	)
 }
 
 // onRequestVote decides whether to vote for a candidate (§5.2, §5.4.1). The reply always

@@ -6,6 +6,24 @@ import (
 	"testing"
 )
 
+// proposalResult returns the single ProposalResult in out, wherever it is.
+func proposalResult(t *testing.T, out []Output) *ProposalResult {
+	t.Helper()
+	var res *ProposalResult
+	for _, o := range out {
+		if r, ok := o.(*ProposalResult); ok {
+			if res != nil {
+				t.Fatalf("several ProposalResult in %+v", out)
+			}
+			res = r
+		}
+	}
+	if res == nil {
+		t.Fatalf("no ProposalResult in %+v", out)
+	}
+	return res
+}
+
 func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	t.Parallel()
 
@@ -19,12 +37,12 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	wantPersist := &PersistEntries{
 		Entries: []Entry{{Data: []byte("x"), Term: 2, Index: last + 1}},
 	}
-	if !reflect.DeepEqual(got[0], wantPersist) {
-		t.Fatalf("got %+v, want %+v", got[0], wantPersist)
-	}
 	want := &ProposalResult{Accepted: true, Index: last + 1, Term: 2, Leader: 1}
-	if !reflect.DeepEqual(got[1], want) {
-		t.Fatalf("got %+v, want %+v", got[1], want)
+	if !reflect.DeepEqual(got[0], want) {
+		t.Fatalf("got %+v, want %+v", got[0], want)
+	}
+	if !reflect.DeepEqual(got[1], wantPersist) {
+		t.Fatalf("got %+v, want %+v", got[1], wantPersist)
 	}
 	e := n.persistent.log.fromIndex(last + 1)
 	if len(e) != 1 || !bytes.Equal(e[0].Data, []byte("x")) || e[0].Term != 2 {
@@ -49,8 +67,8 @@ func TestProposeIndexesIncrease(t *testing.T) {
 	t.Parallel()
 
 	n := leaderAt(2)
-	first := n.step(&Propose{Data: []byte("a")})[1].(*ProposalResult)
-	second := n.step(&Propose{Data: []byte("b")})[1].(*ProposalResult)
+	first := proposalResult(t, n.step(&Propose{Data: []byte("a")}))
+	second := proposalResult(t, n.step(&Propose{Data: []byte("b")}))
 	if second.Index != first.Index+1 {
 		t.Fatalf("indexes %d then %d, want consecutive", first.Index, second.Index)
 	}
@@ -92,7 +110,7 @@ func TestProposeSingleNodeCommitsImmediately(t *testing.T) {
 	n.persistent.currentTerm = 1
 	n.becomeCandidate()
 	n.becomeLeader()
-	res := n.step(&Propose{Data: []byte("x")})[1].(*ProposalResult)
+	res := proposalResult(t, n.step(&Propose{Data: []byte("x")}))
 
 	if !res.Accepted {
 		t.Fatalf("got %+v, want accepted", res)
@@ -111,7 +129,7 @@ func TestProposeSingleNodeEmitsCommitLast(t *testing.T) {
 	n.becomeLeader()
 	got := n.step(&Propose{Data: []byte("x")})
 
-	res := got[1].(*ProposalResult)
+	res := proposalResult(t, got)
 	want := &Commit{Index: res.Index}
 	if !reflect.DeepEqual(got[len(got)-1], want) {
 		t.Fatalf("last output = %+v, want %+v", got[len(got)-1], want)
@@ -126,5 +144,36 @@ func TestProposeNoCommitWithoutQuorum(t *testing.T) {
 		if _, ok := o.(*Commit); ok {
 			t.Fatalf("unexpected Commit without quorum: %+v", o)
 		}
+	}
+}
+
+// Empty data is reserved for the leader no-op: a proposal with it is rejected, on a leader
+// as on a follower, without touching the log.
+func TestProposeRejectsEmptyData(t *testing.T) {
+	t.Parallel()
+
+	for name, data := range map[string][]byte{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			leaderNode := leaderAt(2)
+			last := leaderNode.persistent.log.lastIndex()
+			got := leaderNode.step(&Propose{Data: data})
+			want := []Output{&ProposalResult{Leader: 1}} // leader itself rejected
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("leader: got %+v, want %+v", got, want)
+			}
+			if leaderNode.persistent.log.lastIndex() != last {
+				t.Fatal("leader appended an empty proposal")
+			}
+
+			follower := newNodeState(1, []NodeID{2, 3}, 0)
+			follower.lead = 2
+			got = follower.step(&Propose{Data: data})
+			want = []Output{&ProposalResult{Leader: 2}}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("follower: got %+v, want %+v", got, want)
+			}
+		})
 	}
 }

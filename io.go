@@ -26,7 +26,8 @@ type Tick struct{}
 // Receive delivers a message from a peer.
 type Receive struct{ Envelope }
 
-// Propose contains data sent to the cluster.
+// Propose contains data sent to the cluster. Data must not be empty: an entry with empty
+// Data is a leader no-op, which the state machine skips.
 type Propose struct {
 	Data []byte
 }
@@ -70,7 +71,9 @@ type Commit struct {
 // Send delivers a message to a peer.
 type Send struct{ Envelope }
 
-// ProposalResult indicate the response from a proposal.
+// ProposalResult indicate the response from a proposal. When not Accepted, Leader is the
+// known leader to redirect to (None if unknown); Leader equal to the node that rejected
+// means the leader itself rejected the proposal (empty Data).
 type ProposalResult struct {
 	Accepted bool
 	Index    Index

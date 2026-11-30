@@ -3,10 +3,12 @@ package graft
 import "slices"
 
 // onPropose appends data to the log if we lead; otherwise it rejects with a leader hint
-// (§8: clients are redirected to the leader).
+// (§8: clients are redirected to the leader). Empty data is always rejected: it is
+// reserved for the no-op entry a new leader appends (see takeLead), so the state machine
+// can tell the two apart.
 func (n *nodeState) onPropose(p *Propose) []Output {
 	_, ok := n.role.(*leader)
-	if !ok {
+	if !ok || len(p.Data) == 0 {
 		return []Output{
 			&ProposalResult{
 				Accepted: false,

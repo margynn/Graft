@@ -135,3 +135,97 @@ func TestPreVoteMajorityStartsElection(t *testing.T) {
 		t.Fatalf("last output %+v, want RequestVote", out[len(out)-1])
 	}
 }
+
+// wonElection returns a candidate at term 2 with one entry of term 1, and the outputs of
+// the Step in which it wins with peer 2's vote (self + 2 = majority of 3).
+func wonElection(t *testing.T) (*nodeState, []Output) {
+	t.Helper()
+	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1, Data: []byte("x")}}}
+	n.persistent.currentTerm = 1
+	n.becomeCandidate() // term 2
+	out := n.step(recv(2, &RequestVoteResponse{Term: 2, VoteGranted: true}))
+	if n.role.kind() != RoleLeader {
+		t.Fatalf("role=%s, want leader", n.role.kind())
+	}
+	return n, out
+}
+
+// A new leader appends a no-op (empty Data, current term), persists it before any Send,
+// and replicates it right away with its first heartbeat.
+func TestTakeLeadAppendsNoOp(t *testing.T) {
+	t.Parallel()
+
+	n, out := wonElection(t)
+	noop := Entry{Index: 2, Term: 2}
+	if got := n.persistent.log.fromIndex(2); !reflect.DeepEqual(got, []Entry{noop}) {
+		t.Fatalf("log tail = %+v, want %+v", got, []Entry{noop})
+	}
+
+	wantPersist := &PersistEntries{Entries: []Entry{noop}}
+	if !reflect.DeepEqual(out[0], wantPersist) {
+		t.Fatalf("first output = %+v, want %+v", out[0], wantPersist)
+	}
+	sent := map[NodeID]bool{}
+	for _, o := range out[1:] {
+		switch o := o.(type) {
+		case *Send:
+			m, ok := o.Message.(*AppendEntries)
+			if !ok || m.PrevLogIndex != 1 || m.PrevLogTerm != 1 ||
+				!reflect.DeepEqual(m.Entries, []Entry{noop}) {
+				t.Fatalf("Send to %d = %+v, want AppendEntries carrying the no-op", o.To, o.Message)
+			}
+			sent[o.To] = true
+		case *Commit:
+			t.Fatalf("committed without a quorum: %+v", o)
+		default:
+			t.Fatalf("unexpected output after PersistEntries: %+v", o)
+		}
+	}
+	if !sent[2] || !sent[3] {
+		t.Fatalf("no-op sent to %v, want peers 2 and 3", sent)
+	}
+}
+
+// In a single-node cluster the no-op commits in the Step that elects the node.
+func TestSingleNodeCommitsNoOp(t *testing.T) {
+	t.Parallel()
+
+	n := newNodeState(1, nil, 0)
+	out := tickUntil(n)
+	if n.role.kind() != RoleLeader {
+		t.Fatalf("role=%s, want leader", n.role.kind())
+	}
+	noop := Entry{Index: 1, Term: n.persistent.currentTerm}
+	if !reflect.DeepEqual(n.persistent.log.entries, []Entry{noop}) {
+		t.Fatalf("log = %+v, want %+v", n.persistent.log.entries, []Entry{noop})
+	}
+	if want := (&Commit{Index: 1}); !reflect.DeepEqual(out[len(out)-1], want) {
+		t.Fatalf("last output = %+v, want %+v", out[len(out)-1], want)
+	}
+}
+
+// Why the no-op exists (Figure 8): an earlier-term entry on a majority is not committed
+// by counting; once the no-op is on a majority, it commits and the old entry with it,
+// without waiting for a client proposal.
+func TestNoOpCommitsEarlierTermEntry(t *testing.T) {
+	t.Parallel()
+
+	n, _ := wonElection(t)
+
+	// Peer 2 holds the term-1 entry only: majority for index 1, but not committed.
+	for _, o := range n.step(recv(2, &AppendEntriesResponse{Term: 2, Success: true, MatchIndex: 1})) {
+		if _, ok := o.(*Commit); ok {
+			t.Fatalf("committed an earlier-term entry by counting: %+v", o)
+		}
+	}
+	if n.volatile.commitIndex != 0 {
+		t.Fatalf("commitIndex = %d, want 0", n.volatile.commitIndex)
+	}
+
+	// Peer 2 acknowledges the no-op: both entries commit.
+	out := n.step(recv(2, &AppendEntriesResponse{Term: 2, Success: true, MatchIndex: 2}))
+	if want := (&Commit{Index: 2}); !reflect.DeepEqual(out[len(out)-1], want) {
+		t.Fatalf("last output = %+v, want %+v", out, want)
+	}
+}

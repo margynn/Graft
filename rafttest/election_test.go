@@ -40,12 +40,6 @@ func runUntilLeader(t *testing.T, c *Cluster) graft.NodeID {
 	return graft.None
 }
 
-func runTicks(c *Cluster, n int) {
-	for range n {
-		c.Tick()
-	}
-}
-
 // TestElectionSafety: at most one leader per term, and a leader is elected, over many seeds.
 func TestElectionSafety(t *testing.T) {
 	t.Parallel()
@@ -97,13 +91,13 @@ func TestPreVoteIsolatedNodeDoesNotDisrupt(t *testing.T) {
 		follower = c.IDs()[1]
 	}
 	c.Isolate(follower)
-	runTicks(c, 10*graft.ElectionTicks)
+	c.Ticks(10 * graft.ElectionTicks)
 	if got := c.Node(follower).Term(); got != term {
 		t.Fatalf("isolated node bumped its term: %d -> %d", term, got)
 	}
 
 	c.Heal(follower)
-	runTicks(c, 10*graft.ElectionTicks)
+	c.Ticks(10 * graft.ElectionTicks)
 	if got := leader(t, c); got != lead || c.Node(lead).Term() != term {
 		t.Fatalf("leader disrupted: was %d@%d, now %d", lead, term, got)
 	}
@@ -132,7 +126,7 @@ func TestCheckQuorumIsolatedLeaderStepsDown(t *testing.T) {
 	c := newCluster(t, 0)
 	lead := runUntilLeader(t, c)
 	c.Isolate(lead)
-	runTicks(c, 2*graft.ElectionTicks)
+	c.Ticks(2 * graft.ElectionTicks)
 	if r := c.Node(lead).Role(); r == graft.RoleLeader {
 		t.Fatalf("isolated leader %d still %s", lead, r)
 	}

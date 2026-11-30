@@ -63,6 +63,12 @@ func (c *Cluster) Tick() {
 	c.deliver()
 }
 
+func (c *Cluster) Ticks(n int) {
+	for range n {
+		c.Tick()
+	}
+}
+
 // Leaders returns the non-isolated nodes that believe they are leader.
 func (c *Cluster) Leaders() []graft.NodeID {
 	var ls []graft.NodeID
