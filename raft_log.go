@@ -44,8 +44,9 @@ func (l *raftLog) fromIndex(index Index) []Entry {
 
 // appendEntries preserves matching entries and replaces the first conflicting
 // entry and its suffix. Entries must be ordered and contiguous, starting just
-// after a prefix already verified by the caller.
-func (l *raftLog) appendEntries(entries []Entry) {
+// after a prefix already verified by the caller. It returns the index of the first
+// entry written, or 0 if the log already held them all.
+func (l *raftLog) appendEntries(entries []Entry) Index {
 	for i, entry := range entries {
 		if entry.Index <= Index(len(l.entries)) {
 			if l.entries[entry.Index-1].Term == entry.Term {
@@ -54,6 +55,7 @@ func (l *raftLog) appendEntries(entries []Entry) {
 			l.entries = l.entries[:entry.Index-1]
 		}
 		l.entries = append(l.entries, entries[i:]...)
-		return
+		return entry.Index
 	}
+	return 0
 }

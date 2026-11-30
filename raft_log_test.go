@@ -163,21 +163,24 @@ func TestRaftLogAppendEntries(t *testing.T) {
 	for _, tt := range []struct {
 		name                   string
 		initial, entries, want []Entry
+		wantFrom               Index
 	}{
-		{"empty", nil, nil, nil},
-		{"first append", nil, []Entry{a, b}, []Entry{a, b}},
-		{"extend", []Entry{a}, []Entry{b, d}, []Entry{a, b, d}},
-		{"repeat", []Entry{a, c, d}, []Entry{a, c, d}, []Entry{a, c, d}},
-		{"preserve suffix", []Entry{a, c, d}, []Entry{a, c}, []Entry{a, c, d}},
-		{"replace suffix", []Entry{a, b, {Index: 3, Term: 1}}, []Entry{a, c, d}, []Entry{a, c, d}},
-		{"truncate suffix", []Entry{a, b, d}, []Entry{c}, []Entry{a, c}},
-		{"replace first", []Entry{a, b}, []Entry{{Index: 1, Term: 2}}, []Entry{{Index: 1, Term: 2}}},
+		{"empty", nil, nil, nil, 0},
+		{"first append", nil, []Entry{a, b}, []Entry{a, b}, 1},
+		{"extend", []Entry{a}, []Entry{b, d}, []Entry{a, b, d}, 2},
+		{"repeat", []Entry{a, c, d}, []Entry{a, c, d}, []Entry{a, c, d}, 0},
+		{"preserve suffix", []Entry{a, c, d}, []Entry{a, c}, []Entry{a, c, d}, 0},
+		{"replace suffix", []Entry{a, b, {Index: 3, Term: 1}}, []Entry{a, c, d}, []Entry{a, c, d}, 2},
+		{"truncate suffix", []Entry{a, b, d}, []Entry{c}, []Entry{a, c}, 2},
+		{"replace first", []Entry{a, b}, []Entry{{Index: 1, Term: 2}}, []Entry{{Index: 1, Term: 2}}, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			l := raftLog{entries: slices.Clone(tt.initial)}
-			l.appendEntries(tt.entries)
+			if from := l.appendEntries(tt.entries); from != tt.wantFrom {
+				t.Fatalf("appendEntries = %d, want %d", from, tt.wantFrom)
+			}
 			if !reflect.DeepEqual(l.entries, tt.want) {
 				t.Fatalf("entries = %+v, want %+v", l.entries, tt.want)
 			}

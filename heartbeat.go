@@ -46,19 +46,19 @@ func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
 	// the legitimate leader. Candidates give up; everyone records it and resets the timer.
 	n.becomeFollower(m.Term, from)
 	var matchIndex Index
-	success := n.appendEntries(m)
+	written, success := n.appendEntries(m)
 	if success {
 		matchIndex = m.PrevLogIndex + Index(len(m.Entries))
 	}
 
-	// 2. Log: consistency check, append, commit.
-	return []Output{
+	// 2. Log: consistency check, append, commit. New entries are persisted before the reply.
+	return append(
+		n.persistEntries(written),
 		n.send(from, &AppendEntriesResponse{
 			Term:       n.persistent.currentTerm,
 			MatchIndex: matchIndex,
 			Success:    success,
-		}),
-	}
+		}))
 }
 
 // onAppendEntriesResponse advances replication and commit progress. Any response

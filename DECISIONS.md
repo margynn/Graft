@@ -7,7 +7,7 @@ Format: **Problem → Decision → Rationale**. Status: ✅ done · ⏳ deferred
 ### ✅ I/O-free state machine
 
 - **Problem:** Raft logic mixed with network, disk and timers is hard to test and reason about.
-- **Decision:** `Node.Step(Input) []Output`. Inputs: `Tick`, `Receive`. Outputs: `PersistState`, `Send`.
+- **Decision:** `Node.Step(Input) []Output`. Inputs: `Tick`, `Receive`. Outputs: `PersistState`, `PersistEntries`, `Send`.
 - **Rationale:** pure and deterministic; tests feed inputs and compare outputs, no mocks. Same model as tortue.
 
 ### ✅ Logical time (ticks)
@@ -85,3 +85,9 @@ Format: **Problem → Decision → Rationale**. Status: ✅ done · ⏳ deferred
 - **Problem:** log compaction (§7) and leadership transfer (thesis §3.10).
 - **Decision:** message types reserved in comments in `message.go`; implemented after replication.
 - **Rationale:** v1 scope is election and replication.
+
+### ✅ Separate `PersistEntries` output
+
+- **Problem:** the log must be durable before Sends, alongside term and vote.
+- **Decision:** the handler that writes the log emits `PersistEntries{Entries}` before its Sends. `Entries` overwrite the stored log from `Entries[0].Index`; emitted only on change.
+- **Rationale:** no per-Step tracking state, no fsync on heartbeats, idempotent replay. Truncation is implicit since Raft never truncates without appending.

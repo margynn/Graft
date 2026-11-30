@@ -13,21 +13,27 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	last := n.persistent.log.lastIndex()
 	got := n.step(&Propose{Data: []byte("x")})
 
-	if len(got) != 1+len(n.peers) {
-		t.Fatalf("got %d outputs, want %d", len(got), 1+len(n.peers))
+	if len(got) != 2+len(n.peers) {
+		t.Fatalf("got %d outputs, want %d", len(got), 2+len(n.peers))
+	}
+	wantPersist := &PersistEntries{
+		Entries: []Entry{{Data: []byte("x"), Term: 2, Index: last + 1}},
+	}
+	if !reflect.DeepEqual(got[0], wantPersist) {
+		t.Fatalf("got %+v, want %+v", got[0], wantPersist)
 	}
 	want := &ProposalResult{Accepted: true, Index: last + 1, Term: 2, Leader: 1}
-	if !reflect.DeepEqual(got[0], want) {
-		t.Fatalf("got %+v, want %+v", got[0], want)
+	if !reflect.DeepEqual(got[1], want) {
+		t.Fatalf("got %+v, want %+v", got[1], want)
 	}
 	e := n.persistent.log.fromIndex(last + 1)
 	if len(e) != 1 || !bytes.Equal(e[0].Data, []byte("x")) || e[0].Term != 2 {
 		t.Fatalf("log tail = %+v", e)
 	}
 	for i, p := range n.peers {
-		s, ok := got[1+i].(*Send)
+		s, ok := got[2+i].(*Send)
 		if !ok || s.To != p {
-			t.Fatalf("output %d = %+v, want Send to %d", 1+i, got[1+i], p)
+			t.Fatalf("output %d = %+v, want Send to %d", 2+i, got[2+i], p)
 		}
 		ae, ok := s.Message.(*AppendEntries)
 		if !ok || len(ae.Entries) == 0 || ae.Entries[len(ae.Entries)-1].Index != last+1 {
@@ -43,8 +49,8 @@ func TestProposeIndexesIncrease(t *testing.T) {
 	t.Parallel()
 
 	n := leaderAt(2)
-	first := n.step(&Propose{Data: []byte("a")})[0].(*ProposalResult)
-	second := n.step(&Propose{Data: []byte("b")})[0].(*ProposalResult)
+	first := n.step(&Propose{Data: []byte("a")})[1].(*ProposalResult)
+	second := n.step(&Propose{Data: []byte("b")})[1].(*ProposalResult)
 	if second.Index != first.Index+1 {
 		t.Fatalf("indexes %d then %d, want consecutive", first.Index, second.Index)
 	}
@@ -86,7 +92,7 @@ func TestProposeSingleNodeCommitsImmediately(t *testing.T) {
 	n.persistent.currentTerm = 1
 	n.becomeCandidate()
 	n.becomeLeader()
-	res := n.step(&Propose{Data: []byte("x")})[0].(*ProposalResult)
+	res := n.step(&Propose{Data: []byte("x")})[1].(*ProposalResult)
 
 	if !res.Accepted {
 		t.Fatalf("got %+v, want accepted", res)

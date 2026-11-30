@@ -1,9 +1,5 @@
 Justesse (bloquant)
 
-- Le log n'est pas persisté. PersistState ne contient que le terme et le vote.
-  - Solution → Ajouter une sortie PersistEntries{Entries}, ou Truncate+Append, émise avant les Send. Ça vaut pour le leader dans onPropose comme pour le follower dans
-    appendEntries : la troncature d'un suffixe en conflit doit aussi être persistée.
-  - Tradeoff → Contrat plus lourd pour le driver, mais c'est le seul moyen de survivre à un crash.
 - Rien n'est appliqué. lastApplied n'est jamais utilisé et aucune sortie ne livre les entrées commitées.
   - Solution → Ajouter une sortie Apply{Entries} pour (lastApplied, commitIndex], avec avancement de lastApplied.
   - Tradeoff → Il faut choisir si Apply peut partir avant la persistance : oui côté leader, c'est l'optimisation §10.2.1 de la thèse.

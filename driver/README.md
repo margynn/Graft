@@ -22,7 +22,7 @@
 - **Tradeoff**
   - Start with a synchronous execution loop. Prefer explicit durability barriers over concurrent effect execution.
   - Keep this package free of concrete storage engines, network protocols, or FSM implementations until their contracts are needed.
-  - The current core exposes `PersistState` for term and vote only. Durable replication additionally requires log-persistence effects and restoration support; this package cannot supply those guarantees on its own.
+  - The core exposes `PersistState` (term, vote) and `PersistEntries` (log suffix). Durable replication still requires restoration support.
   - FSM application effects and completion inputs are also future core contracts, not existing driver functionality.
-  - Do not generalize the current rule that a newer `PersistState` supersedes an older one to log updates. Suffix replacements and truncations require ordered persistence or a proven merge rule.
+  - A newer `PersistState` supersedes an older one; `PersistEntries` do not: apply every one in order.
   - Add batching and asynchronous execution only after defining dependencies, completion, backpressure, and retry semantics.

@@ -3,10 +3,10 @@ package graft
 // Inputs and outputs of Step. The node never performs I/O itself: the caller feeds
 // Inputs and performs the returned Outputs.
 //
-// Contract: a Send must not leave before every PersistState emitted before it (in this
-// Step or an earlier one) is on stable storage (Figure 2). Within that rule the caller is
-// free to batch: call Step for several inputs, persist the latest PersistState once (one
-// fsync), then perform all the Sends.
+// Contract: a Send must not leave before every PersistState and PersistEntries emitted
+// before it (in this Step or an earlier one) is on stable storage (Figure 2). Within that
+// rule the caller is free to batch: call Step for several inputs, persist the latest
+// PersistState and every PersistEntries in order (one fsync), then perform all the Sends.
 //
 // Input and Output are sealed sum types: the unexported marker method prevents other
 // packages from adding variants.
@@ -51,6 +51,14 @@ type PersistState struct {
 	VotedFor NodeID
 }
 
+// PersistEntries overwrites the stored log from Entries[0].Index on: drop the old suffix,
+// write these. Like PersistState, it must be on stable storage before any Send that
+// follows it. Unlike PersistState, none can be skipped: apply them all, in order.
+// Reapplying one is harmless. Entries is owned by the caller.
+type PersistEntries struct {
+	Entries []Entry
+}
+
 // Send delivers a message to a peer.
 type Send struct{ Envelope }
 
@@ -63,5 +71,6 @@ type ProposalResult struct {
 }
 
 func (*PersistState) isOutput()   {}
+func (*PersistEntries) isOutput() {}
 func (*Send) isOutput()           {}
 func (*ProposalResult) isOutput() {}
