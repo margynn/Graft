@@ -99,8 +99,9 @@ func (n *nodeState) advanceCommit() {
 		return
 	}
 	for index := n.persistent.log.lastIndex(); index > n.volatile.commitIndex; index-- {
-		// Only a current-term entry can be committed by counting replicas;
-		// committing it also commits its entire prefix (§5.4.2).
+		// Only a current-term entry can be committed by counting replicas: an older one on a
+		// majority can still be overwritten by a leader with a later last term (§5.4.2,
+		// Figure 8). Committing a current-term entry also commits its entire prefix.
 		if n.persistent.log.termAt(index) != n.persistent.currentTerm {
 			continue
 		}

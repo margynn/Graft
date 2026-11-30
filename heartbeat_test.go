@@ -327,3 +327,32 @@ func TestHeartbeatNonLeader(t *testing.T) {
 		t.Fatalf("follower heartbeat = %+v, want nil", got)
 	}
 }
+
+// Figure 8 (§5.4.2): an entry from an earlier term on a majority is not committed by
+// counting replicas; it commits only with a current-term entry after it.
+func TestFigure8OldTermEntryNotCommittedByCount(t *testing.T) {
+	t.Parallel()
+
+	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 2}}}
+	n.persistent.currentTerm = 3
+	n.becomeCandidate() // term 4
+	n.becomeLeader()
+
+	// Old entry now on a majority (self + 2): still not committed.
+	for _, o := range n.step(recv(2, &AppendEntriesResponse{Term: 4, MatchIndex: 1, Success: true})) {
+		if _, ok := o.(*Commit); ok {
+			t.Fatalf("committed an earlier-term entry by counting: %+v", o)
+		}
+	}
+	if n.volatile.commitIndex != 0 {
+		t.Fatalf("commitIndex = %d, want 0", n.volatile.commitIndex)
+	}
+
+	// A current-term entry on a majority commits it, and the old entry with it.
+	n.step(&Propose{Data: []byte("x")})
+	n.step(recv(2, &AppendEntriesResponse{Term: 4, MatchIndex: 2, Success: true}))
+	if n.volatile.commitIndex != 2 {
+		t.Fatalf("commitIndex = %d, want 2", n.volatile.commitIndex)
+	}
+}
