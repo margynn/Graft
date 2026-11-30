@@ -21,7 +21,7 @@ func (n *nodeState) sendAppendEntries(to NodeID, next Index) Output {
 	}
 	prev := next - 1
 	return n.send(to, &AppendEntries{
-		Entries:      n.persistent.log.fromIndex(next),
+		Entries:      n.persistent.log.entriesFrom(next, MaxBytesPerMsg),
 		Term:         n.persistent.currentTerm,
 		PrevLogIndex: prev,
 		PrevLogTerm:  n.persistent.log.termAt(prev),

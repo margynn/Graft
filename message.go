@@ -101,6 +101,8 @@ type PreVoteResponse struct {
 	VoteGranted bool
 }
 
+const MaxBytesPerMsg = 32 << 10 // 32 Kib
+
 // AppendEntries is sent by the leader (Envelope.From) to replicate entries; also a
 // heartbeat (§5.3).
 type AppendEntries struct {

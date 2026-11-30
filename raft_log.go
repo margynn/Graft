@@ -42,6 +42,20 @@ func (l *raftLog) fromIndex(index Index) []Entry {
 	return l.entries[index-1:]
 }
 
+// entriesFrom returns entries from index on, at most maxBytes of Data,
+// but always at least one entry so replication cannot stall.
+func (l *raftLog) entriesFrom(index Index, maxBytes int) []Entry {
+	ents := l.fromIndex(index)
+	size := 0
+	for i, e := range ents {
+		size += len(e.Data)
+		if i > 0 && size > maxBytes {
+			return ents[:i]
+		}
+	}
+	return ents
+}
+
 // appendEntries preserves matching entries and replaces the first conflicting
 // entry and its suffix. Entries must be ordered and contiguous, starting just
 // after a prefix already verified by the caller. It returns the index of the first
