@@ -101,3 +101,30 @@ func TestProposeSingleNodeCommitsImmediately(t *testing.T) {
 		t.Fatalf("commitIndex = %d, want %d", n.volatile.commitIndex, res.Index)
 	}
 }
+
+func TestProposeSingleNodeEmitsCommitLast(t *testing.T) {
+	t.Parallel()
+
+	n := newNodeState(1, nil, 0)
+	n.persistent.currentTerm = 1
+	n.becomeCandidate()
+	n.becomeLeader()
+	got := n.step(&Propose{Data: []byte("x")})
+
+	res := got[1].(*ProposalResult)
+	want := &Commit{Index: res.Index}
+	if !reflect.DeepEqual(got[len(got)-1], want) {
+		t.Fatalf("last output = %+v, want %+v", got[len(got)-1], want)
+	}
+}
+
+func TestProposeNoCommitWithoutQuorum(t *testing.T) {
+	t.Parallel()
+
+	n := leaderAt(2)
+	for _, o := range n.step(&Propose{Data: []byte("x")}) {
+		if _, ok := o.(*Commit); ok {
+			t.Fatalf("unexpected Commit without quorum: %+v", o)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package graft
 // step applies in and returns the outputs to perform (see Node.Step).
 func (n *nodeState) step(in Input) []Output {
 	before := n.hardState()
+	committed := n.volatile.commitIndex
 
 	var out []Output
 	switch in := in.(type) {
@@ -20,6 +21,10 @@ func (n *nodeState) step(in Input) []Output {
 	// or votedFor changed during this step, PersistState is emitted first, exactly once.
 	if hs := n.hardState(); hs != before {
 		out = append([]Output{&hs}, out...)
+	}
+	// Last: the caller applies after persisting this Step (see Commit).
+	if n.volatile.commitIndex > committed {
+		out = append(out, &Commit{Index: n.volatile.commitIndex})
 	}
 	return out
 }

@@ -285,3 +285,21 @@ func TestPersistEntriesDoNotAliasLog(t *testing.T) {
 		t.Fatal("PersistEntries aliases the log")
 	}
 }
+
+func TestStepFollowerEmitsCommitOnAdvance(t *testing.T) {
+	t.Parallel()
+
+	n := newNodeState(1, []NodeID{2, 3}, 0)
+	m := &AppendEntries{Term: 1, Entries: []Entry{{Index: 1, Term: 1}}, LeaderCommit: 1}
+	got := n.step(recv(2, m))
+	if want := (&Commit{Index: 1}); !reflect.DeepEqual(got[len(got)-1], want) {
+		t.Fatalf("last output = %+v, want %+v", got[len(got)-1], want)
+	}
+
+	// Same commit index again: nothing new to apply.
+	for _, o := range n.step(recv(2, m)) {
+		if _, ok := o.(*Commit); ok {
+			t.Fatalf("unexpected Commit without advance: %+v", o)
+		}
+	}
+}

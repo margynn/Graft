@@ -7,7 +7,7 @@ Format: **Problem → Decision → Rationale**. Status: ✅ done · ⏳ deferred
 ### ✅ I/O-free state machine
 
 - **Problem:** Raft logic mixed with network, disk and timers is hard to test and reason about.
-- **Decision:** `Node.Step(Input) []Output`. Inputs: `Tick`, `Receive`. Outputs: `PersistState`, `PersistEntries`, `Send`.
+- **Decision:** `Node.Step(Input) []Output`. Inputs: `Tick`, `Receive`. Outputs: `PersistState`, `PersistEntries`, `Commit`, `Send`.
 - **Rationale:** pure and deterministic; tests feed inputs and compare outputs, no mocks. Same model as tortue.
 
 ### ✅ Logical time (ticks)
@@ -91,3 +91,9 @@ Format: **Problem → Decision → Rationale**. Status: ✅ done · ⏳ deferred
 - **Problem:** the log must be durable before Sends, alongside term and vote.
 - **Decision:** the handler that writes the log emits `PersistEntries{Entries}` before its Sends. `Entries` overwrite the stored log from `Entries[0].Index`; emitted only on change.
 - **Rationale:** no per-Step tracking state, no fsync on heartbeats, idempotent replay. Truncation is implicit since Raft never truncates without appending.
+
+### ✅ `Commit{Index}` instead of entries to apply
+
+- **Problem:** the state machine must learn which entries are committed.
+- **Decision:** emit `Commit{Index}`, last, when `commitIndex` advances. The caller reads entries from its persisted log and tracks `lastApplied`.
+- **Rationale:** no copy or buffer in the core; storage stays the single source of truth. The caller must apply only after earlier `Persist*` are stable.

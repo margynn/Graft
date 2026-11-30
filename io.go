@@ -59,6 +59,14 @@ type PersistEntries struct {
 	Entries []Entry
 }
 
+// Commit reports that the log is committed up to Index; emitted when it advances. The
+// caller applies entries (previous Commit, Index] to its state machine from its persisted
+// log, in order, once every Persist* emitted before this Commit is stable. The caller
+// tracks what it applied (lastApplied, Figure 2).
+type Commit struct {
+	Index Index
+}
+
 // Send delivers a message to a peer.
 type Send struct{ Envelope }
 
@@ -72,5 +80,6 @@ type ProposalResult struct {
 
 func (*PersistState) isOutput()   {}
 func (*PersistEntries) isOutput() {}
+func (*Commit) isOutput()         {}
 func (*Send) isOutput()           {}
 func (*ProposalResult) isOutput() {}

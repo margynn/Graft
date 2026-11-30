@@ -85,10 +85,10 @@ type persistentState struct {
 	votedFor    NodeID
 }
 
-// volatileState is held in memory on all servers (Figure 2).
+// volatileState is held in memory on all servers (Figure 2). lastApplied is tracked by
+// the caller, which applies entries on Commit.
 type volatileState struct {
 	commitIndex Index
-	lastApplied Index //nolint:unused // Figure 2; used by replication.
 }
 
 // newNodeState returns a follower at term 0. seed makes timeouts deterministic.
