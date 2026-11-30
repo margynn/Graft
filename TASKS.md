@@ -1,17 +1,11 @@
 Justesse (bloquant)
 
-- Rien n'est appliqué. lastApplied n'est jamais utilisé et aucune sortie ne livre les entrées commitées.
-  - Solution → Ajouter une sortie Apply{Entries} pour (lastApplied, commitIndex], avec avancement de lastApplied.
-  - Tradeoff → Il faut choisir si Apply peut partir avant la persistance : oui côté leader, c'est l'optimisation §10.2.1 de la thèse.
 - Pas d'entrée no-op au début du mandat (§5.4.2, thèse §6.4).
   - Solution → becomeLeader ajoute une entrée vide au terme courant. Sans elle, les entrées des termes précédents ne sont commitées qu'à l'arrivée d'une nouvelle proposition.
     C'est aussi un prérequis pour les lectures linéarisables.
   - Tradeoff → Une entrée de plus par élection.
 - Pas de reprise après redémarrage.
   - Solution → Un constructeur Restore(id, peers, hardState, entries). Aujourd'hui, newNodeState repart toujours de zéro.
-- Pas de garde-fou contre la troncature d'entrées commitées.
-  - Solution → appendEntries panique si un conflit tombe à un index <= commitIndex.
-  - Tradeoff → Coûte une comparaison, et détecte les bugs tôt.
 
 Performance et robustesse
 

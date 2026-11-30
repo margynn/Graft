@@ -34,6 +34,20 @@ func TestAppendEntriesPartialRPCDoesNotDecreaseCommit(t *testing.T) {
 	}
 }
 
+func TestAppendEntriesPanicsOnCommittedConflict(t *testing.T) {
+	t.Parallel()
+
+	n := newNodeState(1, nil, 0)
+	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1}}}
+	n.volatile.commitIndex = 1
+	defer func() {
+		if recover() == nil {
+			t.Fatal("no panic on committed conflict")
+		}
+	}()
+	n.appendEntries(&AppendEntries{Entries: []Entry{{Index: 1, Term: 2}}})
+}
+
 func TestAppendEntriesRejectsInvalidIndices(t *testing.T) {
 	t.Parallel()
 

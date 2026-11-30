@@ -14,6 +14,11 @@ func (n *nodeState) appendEntries(m *AppendEntries) (Index, bool) {
 	}
 	from := n.persistent.log.appendEntries(m.Entries)
 
+	// Leader Completeness (§5.4): a correct leader never conflicts with a committed entry.
+	if from != 0 && from <= n.volatile.commitIndex {
+		panic("graft: AppendEntries overwrote a committed entry")
+	}
+
 	// A partial RPC confirms only its covered prefix. It must neither commit
 	// an unconfirmed suffix nor undo entries already known to be committed.
 	indexLastNewEntry := m.PrevLogIndex + Index(len(m.Entries))
