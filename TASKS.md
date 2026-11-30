@@ -1,9 +1,5 @@
 Justesse (bloquant)
 
-- Pas d'entrée no-op au début du mandat (§5.4.2, thèse §6.4).
-  - Solution → becomeLeader ajoute une entrée vide au terme courant. Sans elle, les entrées des termes précédents ne sont commitées qu'à l'arrivée d'une nouvelle proposition.
-    C'est aussi un prérequis pour les lectures linéarisables.
-  - Tradeoff → Une entrée de plus par élection.
 - Pas de reprise après redémarrage.
   - Solution → Un constructeur Restore(id, peers, hardState, entries). Aujourd'hui, newNodeState repart toujours de zéro.
 
