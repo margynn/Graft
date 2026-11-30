@@ -1,8 +1,3 @@
-Justesse (bloquant)
-
-- Pas de reprise après redémarrage.
-  - Solution → Un constructeur Restore(id, peers, hardState, entries). Aujourd'hui, newNodeState repart toujours de zéro.
-
 Performance et robustesse
 
 - Pas de limite de taille par message. sendAppendEntries envoie tout le suffixe à partir de nextIndex.

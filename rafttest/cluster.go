@@ -33,7 +33,7 @@ func NewCluster(n int, seed uint64) (*Cluster, error) {
 				peers = append(peers, p)
 			}
 		}
-		node, err := graft.NewNode(id, peers, seed)
+		node, err := graft.NewNode(id, peers, graft.WithSeed(seed))
 		if err != nil {
 			return nil, fmt.Errorf("node %d: %w", id, err)
 		}

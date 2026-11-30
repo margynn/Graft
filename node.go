@@ -19,8 +19,9 @@ const ElectionTicks = 10
 
 // Errors returned by NewNode.
 var (
-	ErrInvalidID    = errors.New("graft: invalid node id")
-	ErrInvalidPeers = errors.New("graft: invalid peers")
+	ErrInvalidID      = errors.New("graft: invalid node id")
+	ErrInvalidPeers   = errors.New("graft: invalid peers")
+	ErrInvalidEntries = errors.New("graft: invalid entries")
 )
 
 // Node is a Raft node. Not safe for concurrent use.
@@ -28,9 +29,38 @@ type Node struct {
 	s *nodeState
 }
 
-// NewNode returns a follower at term 0. peers lists the other cluster members (id
-// excluded). seed makes the randomized election timeouts deterministic.
-func NewNode(id NodeID, peers []NodeID, seed uint64) (*Node, error) {
+// Option configures NewNode.
+type Option func(*options)
+
+type options struct {
+	hardState PersistState
+	entries   []Entry
+	seed      uint64
+}
+
+// WithSeed makes the randomized election timeouts deterministic. Default: 0.
+func WithSeed(seed uint64) Option {
+	return func(o *options) { o.seed = seed }
+}
+
+// WithHardState restores the last persisted PersistState after a restart.
+func WithHardState(s PersistState) Option {
+	return func(o *options) { o.hardState = s }
+}
+
+// WithEntries restores the persisted log after a restart. Entries must start at index 1
+// and be contiguous. The slice is cloned.
+func WithEntries(entries []Entry) Option {
+	return func(o *options) { o.entries = slices.Clone(entries) }
+}
+
+// NewNode returns a follower. peers lists the other cluster members (id excluded).
+// Without options, it starts at term 0 with an empty log.
+func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	if id == None {
 		return nil, fmt.Errorf("%w: %d is reserved (None)", ErrInvalidID, id)
 	}
@@ -41,7 +71,26 @@ func NewNode(id NodeID, peers []NodeID, seed uint64) (*Node, error) {
 		}
 		seen[p] = true
 	}
-	return &Node{s: newNodeState(id, slices.Clone(peers), seed)}, nil
+	for i, e := range o.entries {
+		if e.Index != Index(i+1) || // index continuous
+			(i > 0 && e.Term < o.entries[i-1].Term) || // term monotically increasing
+			e.Term > o.hardState.Term { // term coherence
+			return nil, fmt.Errorf(
+				"%w: entry %d (index %d, term %d)",
+				ErrInvalidEntries,
+				i,
+				e.Index,
+				e.Term,
+			)
+		}
+	}
+	s := newNodeState(id, slices.Clone(peers), o.seed)
+	s.persistent = persistentState{
+		log:         raftLog{entries: o.entries},
+		currentTerm: o.hardState.Term,
+		votedFor:    o.hardState.VotedFor,
+	}
+	return &Node{s: s}, nil
 }
 
 // Step feeds one Input and returns the Outputs to perform. Every PersistState must be on

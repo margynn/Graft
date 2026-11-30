@@ -73,7 +73,7 @@ func TestNewNodeValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := NewNode(tt.id, tt.peers, 0)
+			_, err := NewNode(tt.id, tt.peers)
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("err=%v, want %v", err, tt.want)
 			}
@@ -85,12 +85,56 @@ func TestNewNodeClonesPeers(t *testing.T) {
 	t.Parallel()
 
 	peers := []NodeID{2, 3}
-	n, err := NewNode(1, peers, 0)
+	n, err := NewNode(1, peers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	peers[0] = 9
 	if n.s.peers[0] != 2 {
 		t.Fatalf("peers aliased: %v", n.s.peers)
+	}
+}
+
+func TestNewNodeRestore(t *testing.T) {
+	t.Parallel()
+
+	entries := []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 3}}
+	n, err := NewNode(1, []NodeID{2, 3},
+		WithHardState(PersistState{Term: 3, VotedFor: 2}),
+		WithEntries(entries),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries[0].Term = 9
+	if n.Term() != 3 || n.s.persistent.votedFor != 2 {
+		t.Fatalf("term=%d votedFor=%d, want 3, 2", n.Term(), n.s.persistent.votedFor)
+	}
+	if n.s.persistent.log.lastIndex() != 2 || n.s.persistent.log.termAt(1) != 1 {
+		t.Fatalf("log not restored or aliased: %v", n.s.persistent.log.entries)
+	}
+}
+
+func TestNewNodeInvalidEntries(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		entries []Entry
+	}{
+		{name: "not starting at 1", entries: []Entry{{Index: 2, Term: 1}}},
+		{name: "gap", entries: []Entry{{Index: 1, Term: 1}, {Index: 3, Term: 1}}},
+		{name: "decreasing term", entries: []Entry{{Index: 1, Term: 2}, {Index: 2, Term: 1}}},
+		{name: "term above hard state", entries: []Entry{{Index: 1, Term: 3}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := NewNode(1, nil, WithHardState(PersistState{Term: 2}), WithEntries(tt.entries))
+			if !errors.Is(err, ErrInvalidEntries) {
+				t.Fatalf("err=%v, want %v", err, ErrInvalidEntries)
+			}
+		})
 	}
 }
