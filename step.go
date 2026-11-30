@@ -13,7 +13,7 @@ func (n *nodeState) step(in Input) []Output {
 		out = n.onReceive(in.Envelope)
 
 	case *Propose:
-		//
+		out = n.onPropose(in)
 	}
 
 	// Persistent state must be stable before responding to RPCs (Figure 2): if currentTerm
