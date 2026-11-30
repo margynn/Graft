@@ -1,0 +1,28 @@
+- **Problem**
+  - The `graft` core is deterministic. It accepts inputs and returns effects without performing I/O.
+  - A runtime must coordinate storage, transport, timers, proposals, and state-machine application.
+  - This package is a placeholder for that runtime. It does not implement a driver yet.
+
+- **Solution**
+  - Own one `graft.Node` and serialize all calls to `Step`. The node is not safe for concurrent use.
+  - Keep storage, transport, and FSM interfaces in this layer. Do not inject I/O dependencies into the core.
+  - Feed ticks, incoming messages, and proposals into the node.
+  - Execute returned effects in their required order, including dependencies from earlier steps.
+  - Persist term, vote, and log changes before releasing messages that depend on them. A storage write is not sufficient until it is durable.
+  - Stop or suspend processing on a persistence failure. Do not send dependent messages or report durable success.
+  - Restore a consistent durable term, vote, and log before starting the node. Recovery requires an explicit core initialization contract.
+  - Define ownership of input and output buffers. Queued effects must remain stable across later calls to `Step`.
+  - Report proposal admission separately from commitment and application. `ProposalResult.Accepted` is not a successful command execution.
+  - Apply committed entries to the FSM sequentially. Skip execution of internal no-op entries when supported by the core.
+  - Advance application tracking only according to an explicit completion contract. Never assume that scheduling application means it completed.
+  - Coordinate FSM recovery with application tracking. Do not blindly retry a command that may already have produced side effects.
+  - Own cancellation and shutdown. Cancellation does not undo committed entries.
+  - Test effect ordering, storage failures, message delivery failures, buffer ownership, and recovery.
+
+- **Tradeoff**
+  - Start with a synchronous execution loop. Prefer explicit durability barriers over concurrent effect execution.
+  - Keep this package free of concrete storage engines, network protocols, or FSM implementations until their contracts are needed.
+  - The current core exposes `PersistState` for term and vote only. Durable replication additionally requires log-persistence effects and restoration support; this package cannot supply those guarantees on its own.
+  - FSM application effects and completion inputs are also future core contracts, not existing driver functionality.
+  - Do not generalize the current rule that a newer `PersistState` supersedes an older one to log updates. Suffix replacements and truncations require ordered persistence or a proven merge rule.
+  - Add batching and asynchronous execution only after defining dependencies, completion, backpressure, and retry semantics.

@@ -23,12 +23,17 @@ type Input interface {
 // Tick is one unit of logical time (one heartbeat interval).
 type Tick struct{}
 
-func (*Tick) isInput() {}
-
 // Receive delivers a message from a peer.
 type Receive struct{ Envelope }
 
+// Propose contains data sent to the cluster.
+type Propose struct {
+	Data []byte
+}
+
+func (*Tick) isInput()    {}
 func (*Receive) isInput() {}
+func (*Propose) isInput() {}
 
 // ---- Outputs ----
 
@@ -46,9 +51,17 @@ type PersistState struct {
 	VotedFor NodeID
 }
 
-func (*PersistState) isOutput() {}
-
 // Send delivers a message to a peer.
 type Send struct{ Envelope }
 
-func (*Send) isOutput() {}
+// ProposalResult indicate the response from a proposal.
+type ProposalResult struct {
+	Accepted bool
+	Index    Index
+	Term     Term
+	Leader   NodeID
+}
+
+func (*PersistState) isOutput()   {}
+func (*Send) isOutput()           {}
+func (*ProposalResult) isOutput() {}

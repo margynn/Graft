@@ -8,8 +8,12 @@ func (n *nodeState) step(in Input) []Output {
 	switch in := in.(type) {
 	case *Tick:
 		out = n.onTick()
+
 	case *Receive:
 		out = n.onReceive(in.Envelope)
+
+	case *Propose:
+		//
 	}
 
 	// Persistent state must be stable before responding to RPCs (Figure 2): if currentTerm
