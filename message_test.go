@@ -100,6 +100,7 @@ func TestMessageType(t *testing.T) {
 		MsgPreVoteResponse:       &PreVoteResponse{},
 		MsgAppendEntries:         &AppendEntries{},
 		MsgAppendEntriesResponse: &AppendEntriesResponse{},
+		MsgTimeoutNow:            &TimeoutNow{},
 	} {
 		if got := m.Type(); got != want {
 			t.Fatalf("%T.Type() = %s, want %s", m, got, want)
@@ -117,6 +118,7 @@ func TestMessageNames(t *testing.T) {
 		MsgPreVoteResponse:         "PreVoteResponse",
 		MsgAppendEntries:           "AppendEntries",
 		MsgAppendEntriesResponse:   "AppendEntriesResponse",
+		MsgTimeoutNow:              "TimeoutNow",
 		MessageType(math.MaxUint8): "unknown",
 	} {
 		if got := m.String(); got != want {

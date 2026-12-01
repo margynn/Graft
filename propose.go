@@ -7,11 +7,20 @@ import "slices"
 // reserved for the no-op entry a new leader appends (see takeLead), so the state machine
 // can tell the two apart.
 func (n *nodeState) onPropose(p *Propose) []Output {
-	_, ok := n.role.(*leader)
+	l, ok := n.role.(*leader)
 	if !ok || len(p.Data) == 0 {
 		return []Output{
 			&ProposalResult{
 				Accepted: false,
+				Leader:   n.lead,
+			},
+		}
+	}
+	if l.transferee != None {
+		return []Output{
+			&ProposalResult{
+				Accepted: false,
+				Transfer: true,
 				Leader:   n.lead,
 			},
 		}

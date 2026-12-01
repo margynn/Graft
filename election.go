@@ -165,3 +165,11 @@ func (n *nodeState) onPreVoteResponse(from NodeID, m *PreVoteResponse) []Output 
 	// Majority would vote for us: run the real election (term+1, RequestVote).
 	return n.campaign()
 }
+
+func (n *nodeState) onTimeoutNow(from NodeID, m *TimeoutNow) []Output {
+	_, isFollower := n.role.(*follower)
+	if !isFollower || from != n.lead || m.Term != n.persistent.currentTerm {
+		return nil
+	}
+	return n.campaign()
+}

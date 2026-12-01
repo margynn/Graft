@@ -78,6 +78,10 @@ func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesRespons
 			return nil
 		}
 		l.acknowledge(from, m.MatchIndex)
+		// Retry transfer when matchIndex equals lastIndex
+		if from == l.transferee {
+			out = append(out, n.maybeSendTimeoutNow(l)...)
+		}
 	} else {
 		// Fast backoff: the leader turns the follower's hint into a retry index using its
 		// own log (retryIndex), then backoff clamps it to safe bounds. A rejection

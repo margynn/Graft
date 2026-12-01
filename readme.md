@@ -7,11 +7,11 @@ Features done:
 - pre-vote
 - check quorum
 - fast-log backtracking
+- leadership transfer
 
 Features planed:
 
 - quorum read (easy)
-- leadership transfer
 - non voting replica / learners
 - snapshot / compaction
 - membership change

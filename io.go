@@ -32,9 +32,15 @@ type Propose struct {
 	Data []byte
 }
 
-func (*Tick) isInput()    {}
-func (*Receive) isInput() {}
-func (*Propose) isInput() {}
+// TransferLeadership asks the leader to hand over to To (thesis §3.10).
+type TransferLeadership struct {
+	To NodeID
+}
+
+func (*Tick) isInput()               {}
+func (*Receive) isInput()            {}
+func (*Propose) isInput()            {}
+func (*TransferLeadership) isInput() {}
 
 // ---- Outputs ----
 
@@ -76,6 +82,7 @@ type Send struct{ Envelope }
 // means the leader itself rejected the proposal (empty Data).
 type ProposalResult struct {
 	Accepted bool
+	Transfer bool
 	Index    Index
 	Term     Term
 	Leader   NodeID

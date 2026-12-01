@@ -27,10 +27,10 @@ const (
 	MsgPreVoteResponse
 	MsgAppendEntries
 	MsgAppendEntriesResponse
+	MsgTimeoutNow // thesis §3.10, leadership transfer
 	// v2, kept for reference:
 	// MsgInstallSnapshot         // §7
-	// MsgInstallSnapshotResponse
-	// MsgTimeoutNow              // thesis §3.10, leadership transfer.
+	// MsgInstallSnapshotResponse.
 )
 
 func (t MessageType) String() string {
@@ -49,6 +49,8 @@ func (t MessageType) String() string {
 		return "AppendEntries"
 	case MsgAppendEntriesResponse:
 		return "AppendEntriesResponse"
+	case MsgTimeoutNow:
+		return "TimeoutNow"
 	default:
 		return "unknown"
 	}
@@ -146,12 +148,17 @@ type AppendEntriesResponse struct {
 	ConflictIndex Index
 }
 
+type TimeoutNow struct {
+	Term Term
+}
+
 func (*RequestVote) Type() MessageType           { return MsgRequestVote }
 func (*RequestVoteResponse) Type() MessageType   { return MsgRequestVoteResponse }
 func (*PreVote) Type() MessageType               { return MsgPreVote }
 func (*PreVoteResponse) Type() MessageType       { return MsgPreVoteResponse }
 func (*AppendEntries) Type() MessageType         { return MsgAppendEntries }
 func (*AppendEntriesResponse) Type() MessageType { return MsgAppendEntriesResponse }
+func (*TimeoutNow) Type() MessageType            { return MsgTimeoutNow }
 
 func (*RequestVote) isMessage()           {}
 func (*RequestVoteResponse) isMessage()   {}
@@ -159,11 +166,13 @@ func (*PreVote) isMessage()               {}
 func (*PreVoteResponse) isMessage()       {}
 func (*AppendEntries) isMessage()         {}
 func (*AppendEntriesResponse) isMessage() {}
+func (*TimeoutNow) isMessage()            {}
 
 func (m *RequestVote) term() Term           { return m.Term }
 func (m *RequestVoteResponse) term() Term   { return m.Term }
 func (m *AppendEntries) term() Term         { return m.Term }
 func (m *AppendEntriesResponse) term() Term { return m.Term }
+func (m *TimeoutNow) term() Term            { return m.Term }
 
 // PreVote terms are prospective and never cause a step-down (thesis §9.6).
 func (*PreVote) term() Term { return 0 }

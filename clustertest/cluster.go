@@ -180,6 +180,15 @@ func (c *C) Restart(id graft.NodeID) error {
 	return c.restart(id)
 }
 
+// Transfer asks leader from to hand leadership over to to.
+func (c *C) Transfer(from, to graft.NodeID) error {
+	if _, ok := c.crashed[from]; ok {
+		return nil
+	}
+	_, err := c.step(from, &graft.TransferLeadership{To: to})
+	return err
+}
+
 func (c *C) restart(id graft.NodeID) error {
 	if _, ok := c.crashed[id]; !ok {
 		return nil // no-op on healthy node

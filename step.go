@@ -15,6 +15,9 @@ func (n *nodeState) step(in Input) []Output {
 
 	case *Propose:
 		out = n.onPropose(in)
+
+	case *TransferLeadership:
+		out = n.onTransferLeadership(in.To)
 	}
 
 	// Persistent state must be stable before responding to RPCs (Figure 2): if currentTerm
@@ -47,6 +50,13 @@ func (n *nodeState) onTick() []Output {
 		// Every ElectionTicks: the window followers use to give up on a silent leader.
 		if n.elapsed >= ElectionTicks {
 			n.checkQuorum(r)
+		}
+		// Prevent stuck transfer to block cluster
+		if r.transferee != None {
+			r.transferTicks++
+			if r.transferTicks >= ElectionTicks {
+				r.transferee, r.transferTicks = None, 0
+			}
 		}
 		return n.heartbeat()
 
@@ -91,6 +101,8 @@ func (n *nodeState) onReceive(env Envelope) []Output {
 		return n.onAppendEntries(env.From, m)
 	case *AppendEntriesResponse:
 		return n.onAppendEntriesResponse(env.From, m)
+	case *TimeoutNow:
+		return n.onTimeoutNow(env.From, m)
 	default:
 		return nil
 	}

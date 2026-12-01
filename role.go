@@ -43,10 +43,11 @@ type preCandidate struct {
 }
 
 type leader struct {
-	// Volatile state on leaders (reinitialized after election).
-	nextIndex    map[NodeID]Index
-	matchIndex   map[NodeID]Index
-	recentActive map[NodeID]struct{}
+	transferee    NodeID // None if no transfer in progress
+	transferTicks int
+	nextIndex     map[NodeID]Index
+	matchIndex    map[NodeID]Index
+	recentActive  map[NodeID]struct{}
 }
 
 // acknowledge records a valid confirmation from a known peer. Delayed or
