@@ -31,13 +31,14 @@ test: _check-go
 
 cover: _check-go
 	@echo "[Testing] Running tests with coverage..."
-	@go test -race -coverprofile=coverage.out $$(go list ./... | grep -v /legacy/)
-	@go tool cover -func=coverage.out | tail -1
+	@go test -race -coverpkg=github.com/margynn/graft -coverprofile=/tmp/coverage.out ./...
+	@go tool cover -func=/tmp/coverage.out | tail -1
+	@go tool cover -html=/tmp/coverage.out
 
 FUZZTIME ?= 30s
 fuzz: _check-go
 	@echo "[Fuzzing] Running fuzz tests ($(FUZZTIME) each)..."
-	@for pkg in $$(go list ./... | grep -v /legacy/); do \
+	@for pkg in $$(go list ./...); do \
 		for f in $$(go test -list '^Fuzz' $$pkg 2>/dev/null | grep '^Fuzz'); do \
 			go test -run=^$$ -fuzz=^$$f$$ -fuzztime=$(FUZZTIME) $$pkg || exit 1; \
 		done; \
@@ -54,7 +55,7 @@ clean:
 	@echo "[Cleaning] Removing binaries and temporary files..."
 	-@go clean 2>/dev/null || true
 	-@rm -f coverage.out
-	
+
 	@echo "[Success] Cleaned binaries"
 
 _check-go:

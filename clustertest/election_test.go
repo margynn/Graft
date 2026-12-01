@@ -47,7 +47,7 @@ func runUntilLeader(t *testing.T, c *cluster.C) graft.NodeID {
 func TestFollowersKnowLeader(t *testing.T) {
 	t.Parallel()
 
-	c := newCluster(t, 3)
+	c := newCluster(t, 10)
 	lead := runUntilLeader(t, c)
 	if err := c.Tick(); err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestFollowersKnowLeader(t *testing.T) {
 func TestPreVoteIsolatedNodeDoesNotDisrupt(t *testing.T) {
 	t.Parallel()
 
-	c := newCluster(t, 3)
+	c := newCluster(t, 10)
 	lead := runUntilLeader(t, c)
 	term := c.Term(lead)
 
@@ -93,7 +93,7 @@ func TestPreVoteIsolatedNodeDoesNotDisrupt(t *testing.T) {
 func TestLeaderFailure(t *testing.T) {
 	t.Parallel()
 
-	c := newCluster(t, 3)
+	c := newCluster(t, 10)
 	old := runUntilLeader(t, c)
 	term := c.Term(old)
 
@@ -109,7 +109,7 @@ func TestLeaderFailure(t *testing.T) {
 func TestCheckQuorumIsolatedLeaderStepsDown(t *testing.T) {
 	t.Parallel()
 
-	c := newCluster(t, 3)
+	c := newCluster(t, 10)
 	lead := runUntilLeader(t, c)
 	c.Isolate(lead)
 	if err := c.Ticks(2 * graft.ElectionTicks); err != nil {
