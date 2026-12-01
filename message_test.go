@@ -1,6 +1,9 @@
 package graft
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestAppendEntriesHasContiguousEntries(t *testing.T) {
 	t.Parallel()
@@ -102,4 +105,27 @@ func TestMessageType(t *testing.T) {
 			t.Fatalf("%T.Type() = %s, want %s", m, got, want)
 		}
 	}
+}
+
+func TestMessageNames(t *testing.T) {
+	t.Parallel()
+	for m, want := range map[MessageType]string{
+		MsgInvalid:               "Invalid",
+		MsgRequestVote:           "RequestVote",
+		MsgRequestVoteResponse:   "RequestVoteResponse",
+		MsgPreVote:               "PreVote",
+		MsgPreVoteResponse:       "PreVoteResponse",
+		MsgAppendEntries:         "AppendEntries",
+		MsgAppendEntriesResponse: "AppendEntriesResponse",
+	} {
+		if got := m.String(); got != want {
+			t.Fatalf("%v = %s, want %s", m, got, want)
+		}
+	}
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatal("expect String() to panic")
+		}
+	}()
+	_ = MessageType(math.MaxUint8).String()
 }

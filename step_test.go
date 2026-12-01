@@ -162,3 +162,24 @@ func TestStepCheckQuorumIgnoresStaleResponse(t *testing.T) {
 		t.Fatalf("stale response counted: %v", l.recentActive)
 	}
 }
+
+type unknownMessage struct{}
+
+func (*unknownMessage) Type() MessageType { return MsgInvalid }
+func (*unknownMessage) term() Term        { return 0 }
+func (*unknownMessage) isMessage()        {}
+
+func TestIgnoreUnknownMessageType(t *testing.T) {
+	t.Parallel()
+	n := leaderAt(2)
+	cases := []Envelope{
+		{From: n.id, To: n.id, Message: nil},
+		{From: None, To: n.id, Message: &PreVote{}},
+		{From: 2, To: n.id, Message: &unknownMessage{}},
+	}
+	for _, c := range cases {
+		if out := n.onReceive(c); out != nil {
+			t.Fatalf("expected empty response: %v", c)
+		}
+	}
+}

@@ -65,6 +65,10 @@ func (n *nodeState) onReceive(env Envelope) []Output {
 	if env.To != n.id {
 		return nil
 	}
+	// Invalid Envelope
+	if env.Message == nil || env.From == None {
+		return nil
+	}
 
 	// Higher term: step down. The leader, if any, is recorded by onAppendEntries.
 	if t := env.Message.term(); t > n.persistent.currentTerm {
@@ -84,8 +88,9 @@ func (n *nodeState) onReceive(env Envelope) []Output {
 		return n.onAppendEntries(env.From, m)
 	case *AppendEntriesResponse:
 		return n.onAppendEntriesResponse(env.From, m)
+	default:
+		return nil
 	}
-	return nil
 }
 
 func (n *nodeState) send(to NodeID, m Message) *Send {
