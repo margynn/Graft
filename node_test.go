@@ -107,8 +107,8 @@ func TestNewNodeRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries[0].Term = 9
-	if n.Term() != 3 || n.s.persistent.votedFor != 2 {
-		t.Fatalf("term=%d votedFor=%d, want 3, 2", n.Term(), n.s.persistent.votedFor)
+	if n.s.persistent.currentTerm != 3 || n.s.persistent.votedFor != 2 {
+		t.Fatalf("term=%d votedFor=%d, want 3, 2", n.s.persistent.currentTerm, n.s.persistent.votedFor)
 	}
 	if n.s.persistent.log.lastIndex() != 2 || n.s.persistent.log.termAt(1) != 1 {
 		t.Fatalf("log not restored or aliased: %v", n.s.persistent.log.entries)

@@ -5,6 +5,7 @@ package cluster
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 
 	"github.com/margynn/graft"
 )
@@ -25,6 +26,10 @@ type C struct {
 	// Chaos testing.
 	rng   *rand.Rand
 	chaos bool
+
+	// Invariants (see invariants.go).
+	leaders   map[graft.Term]graft.NodeID // Election Safety: the leader of each term
+	committed []graft.Entry               // State Machine Safety: entries committed so far
 }
 
 type member struct {
@@ -77,6 +82,7 @@ func New(n int, opts ...Option) (*C, error) {
 		ids:      makeIDs(n),
 		nodes:    make(map[graft.NodeID]*member, n),
 		isolated: make(map[graft.NodeID]bool),
+		leaders:  make(map[graft.Term]graft.NodeID),
 		rng:      rand.New(rand.NewPCG(o.seed, 0)), //nolint:gosec // Timing jitter, not security.
 		chaos:    o.chaos,
 	}
@@ -124,6 +130,9 @@ func (c *C) IDs() []graft.NodeID { return c.ids }
 // Node returns the node with the given id.
 func (c *C) Node(id graft.NodeID) *graft.Node { return c.nodes[id].raft }
 
+// Term returns the persisted term of id.
+func (c *C) Term(id graft.NodeID) graft.Term { return c.nodes[id].disk.state.Term }
+
 // Isolate cuts id off from the others.
 func (c *C) Isolate(id graft.NodeID) { c.isolated[id] = true }
 
@@ -133,12 +142,17 @@ func (c *C) Heal(id graft.NodeID) { delete(c.isolated, id) }
 // Tick runs one round: delayed messages may arrive, every node advances one tick, then
 // the network delivers this tick's messages, including the replies they trigger, until
 // none is left. Messages held back by chaos wait for a later tick.
-func (c *C) Tick() {
+func (c *C) Tick() error {
 	c.release()
 	for _, id := range c.ids {
-		c.send(c.nodes[id].raft.Step(&graft.Tick{}))
+		if _, err := c.step(id, &graft.Tick{}); err != nil {
+			return err
+		}
 	}
-	c.deliver()
+	if err := c.deliver(); err != nil {
+		return err
+	}
+	return c.checkLogMatching() // across nodes: once per tick, too costly per Step
 }
 
 // release moves each delayed message to this tick, unless chaos holds it back once more.
@@ -154,10 +168,13 @@ func (c *C) release() {
 	c.delayed = still
 }
 
-func (c *C) Ticks(n int) {
+func (c *C) Ticks(n int) error {
 	for range n {
-		c.Tick()
+		if err := c.Tick(); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // Leaders returns the non-isolated nodes that believe they are leader.
@@ -171,32 +188,83 @@ func (c *C) Leaders() []graft.NodeID {
 	return ls
 }
 
-// send puts the Send outputs on the network, dropping those that cannot be delivered.
-func (c *C) send(out []graft.Output) {
-	for _, o := range out {
-		s, ok := o.(*graft.Send)
-		if !ok || !c.reachable(s.Envelope) {
-			continue // unplugged: always dropped, chaos never sees it
-		}
-		if c.chaos && c.rng.IntN(100) < chaosDropPercent {
-			continue // plugged but bad cable: sometimes dropped
-		}
-		if c.chaos && c.rng.IntN(100) < chaosDuplicatePercent {
-			// The copy arrives a tick later or more: no duplicate storm within one tick.
-			c.delayed = append(c.delayed, s.Envelope)
-		}
-		if c.chaos && c.rng.IntN(100) < chaosDelayPercent {
-			c.delayed = append(c.delayed, s.Envelope) // latency
-			continue
-		}
-		c.inflight = append(c.inflight, s.Envelope)
+// step applies input on a given node and returns the first invariant violation.
+func (c *C) step(id graft.NodeID, input graft.Input) ([]graft.Output, error) {
+	node := c.nodes[id]
+	wasLeader := node.raft.Role() == graft.RoleLeader
+	out := node.raft.Step(input)
+	if err := c.apply(id, out); err != nil {
+		return nil, fmt.Errorf("node %d, input %T: %w", id, input, err)
 	}
+	if err := c.checkLeader(id, wasLeader); err != nil {
+		return nil, fmt.Errorf("node %d, input %T: %w", id, input, err)
+	}
+	return out, nil
+}
+
+// apply performs out in order on node's disk and the network. Each output is checked
+// first (see invariants.go), then applied.
+func (c *C) apply(id graft.NodeID, out []graft.Output) error {
+	node := c.nodes[id]
+	if err := checkOrder(out); err != nil {
+		return err
+	}
+	isLeader := node.raft.Role() == graft.RoleLeader
+	for _, o := range out {
+		switch e := o.(type) {
+		case *graft.PersistState:
+			if err := checkState(node.disk.state, *e); err != nil {
+				return err
+			}
+			node.disk.state = *e
+
+		case *graft.PersistEntries:
+			if err := checkEntries(node, e.Entries, isLeader); err != nil {
+				return err
+			}
+			node.disk.log = slices.Concat(node.disk.log[:e.Entries[0].Index-1], e.Entries)
+
+		case *graft.Commit:
+			if err := c.checkCommit(node, e.Index); err != nil {
+				return err
+			}
+			node.commit = e.Index
+
+		case *graft.Send:
+			if err := checkSend(id, e); err != nil {
+				return err
+			}
+			c.send(e)
+
+		case *graft.ProposalResult:
+			// returned to the caller
+		}
+	}
+	return nil
+}
+
+// send puts the Send outputs on the network, dropping those that cannot be delivered.
+func (c *C) send(s *graft.Send) {
+	if !c.reachable(s.Envelope) {
+		return // unplugged: always dropped, chaos never sees it
+	}
+	if c.chaos && c.rng.IntN(100) < chaosDropPercent {
+		return // plugged but bad cable: sometimes dropped
+	}
+	if c.chaos && c.rng.IntN(100) < chaosDuplicatePercent {
+		// The copy arrives a tick later or more: no duplicate storm within one tick.
+		c.delayed = append(c.delayed, s.Envelope)
+	}
+	if c.chaos && c.rng.IntN(100) < chaosDelayPercent {
+		c.delayed = append(c.delayed, s.Envelope) // latency
+		return
+	}
+	c.inflight = append(c.inflight, s.Envelope)
 }
 
 // deliver processes this tick's messages in FIFO order (sometimes shuffled under chaos)
 // until the queue is empty.
-func (c *C) deliver() {
-	// c.rng, not the global rand: the same seed must replay the same run.
+func (c *C) deliver() error {
 	if c.chaos && c.rng.IntN(100) < chaosShufflePercent {
 		c.rng.Shuffle(len(c.inflight), func(i, j int) {
 			c.inflight[i], c.inflight[j] = c.inflight[j], c.inflight[i]
@@ -210,9 +278,12 @@ func (c *C) deliver() {
 		if !c.reachable(env) {
 			continue
 		}
-		responses := c.nodes[env.To].raft.Step(&graft.Receive{Envelope: env})
-		c.send(responses)
+		_, err := c.step(env.To, &graft.Receive{Envelope: env})
+		if err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // reachable reports whether env can cross the network: neither end is isolated.

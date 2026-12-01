@@ -104,11 +104,6 @@ func (n *Node) Role() Role {
 	return n.s.role.kind()
 }
 
-// Term returns the current term.
-func (n *Node) Term() Term {
-	return n.s.persistent.currentTerm
-}
-
 // Leader returns the known leader of the current term, or None.
 func (n *Node) Leader() NodeID {
 	return n.s.lead
