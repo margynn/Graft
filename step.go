@@ -69,12 +69,10 @@ func (n *nodeState) onReceive(env Envelope) []Output {
 	if env.Message == nil || env.From == None {
 		return nil
 	}
-
 	// Only configured peers may affect elections, replication, or the current term.
 	if !n.peers.contains(env.From) {
 		return nil
 	}
-
 	// Higher term: step down. The leader, if any, is recorded by onAppendEntries.
 	if t := env.Message.term(); t > n.persistent.currentTerm {
 		n.becomeFollower(t, None)

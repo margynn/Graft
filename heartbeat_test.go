@@ -377,6 +377,19 @@ func TestHeartbeatInvalidNextIndex(t *testing.T) {
 	}
 }
 
+func TestSendAppendEntriesPanicsOnNonContiguousLog(t *testing.T) {
+	t.Parallel()
+
+	n := leaderAt(2)
+	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 2}, {Index: 3, Term: 2}}}
+	defer func() {
+		if got := recover(); got != "graft: leader has non contiguous log entries" {
+			t.Errorf("panic = %v, want non-contiguous log panic", got)
+		}
+	}()
+	n.sendAppendEntries(2, 2)
+}
+
 func TestAppendEntriesResponseIgnored(t *testing.T) {
 	t.Parallel()
 
