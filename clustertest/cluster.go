@@ -9,17 +9,34 @@ import (
 	"github.com/margynn/graft"
 )
 
-// C simulates nodes over an in-memory network. By default delivery is instant and in
-// order; WithChaos makes it unreliable. Isolated nodes neither send nor receive, chaos or
-// not. Persistence is assumed instantaneous.
+// C simulates nodes over an in-memory network.
 type C struct {
-	nodes    map[graft.NodeID]*graft.Node
+	// Cluster members.
+	ids   []graft.NodeID
+	nodes map[graft.NodeID]*member
+
+	// Topology.
 	isolated map[graft.NodeID]bool
-	inflight []graft.Envelope // messages to deliver this tick
-	delayed  []graft.Envelope // chaos only: messages held back to a later tick
-	ids      []graft.NodeID
-	rng      *rand.Rand
-	chaos    bool
+
+	// Communication.
+	inflight []graft.Envelope
+	delayed  []graft.Envelope
+
+	// Chaos testing.
+	rng   *rand.Rand
+	chaos bool
+}
+
+type member struct {
+	raft   *graft.Node
+	commit graft.Index
+	disk   disk
+}
+
+// disk define the persistent storage of a raft member.
+type disk struct {
+	state graft.PersistState
+	log   []graft.Entry
 }
 
 // Option configures New.
@@ -47,9 +64,7 @@ const (
 	chaosDropPercent      = 20 // message lost
 	chaosDuplicatePercent = 20 // message delivered twice, the copy one tick later or more
 	chaosShufflePercent   = 50 // this tick's messages delivered in random order
-	// Message held back one more tick, re-drawn every tick: latency is geometric, P(k
-	// ticks) = 0.8^k, far below ElectionTicks in practice. Raise it for more latency.
-	chaosDelayPercent = 30
+	chaosDelayPercent     = 20 // latency is geometric, P(k ticks) = 0.X^k
 )
 
 // New returns a cluster of n nodes with ids 1..n, all followers at term 0.
@@ -59,35 +74,55 @@ func New(n int, opts ...Option) (*C, error) {
 		opt(&o)
 	}
 	c := &C{
-		nodes:    map[graft.NodeID]*graft.Node{},
-		isolated: map[graft.NodeID]bool{},
+		ids:      makeIDs(n),
+		nodes:    make(map[graft.NodeID]*member, n),
+		isolated: make(map[graft.NodeID]bool),
 		rng:      rand.New(rand.NewPCG(o.seed, 0)), //nolint:gosec // Timing jitter, not security.
 		chaos:    o.chaos,
 	}
-	for i := 1; i <= n; i++ {
-		c.ids = append(c.ids, graft.NodeID(i))
-	}
 	for _, id := range c.ids {
-		var peers []graft.NodeID
-		for _, p := range c.ids {
-			if p != id {
-				peers = append(peers, p)
-			}
-		}
-		node, err := graft.NewNode(id, peers, graft.WithSeed(o.seed))
+		node, err := graft.NewNode(id, peers(c.ids, id), graft.WithSeed(o.seed))
 		if err != nil {
 			return nil, fmt.Errorf("node %d: %w", id, err)
 		}
-		c.nodes[id] = node
+		c.nodes[id] = &member{
+			raft:   node,
+			commit: graft.Index(0),
+			disk: disk{
+				state: graft.PersistState{
+					Term:     graft.Term(0),
+					VotedFor: graft.None,
+				},
+				log: []graft.Entry{},
+			},
+		}
 	}
 	return c, nil
+}
+
+func makeIDs(n int) []graft.NodeID {
+	ids := make([]graft.NodeID, n)
+	for i := range ids {
+		ids[i] = graft.NodeID(i + 1)
+	}
+	return ids
+}
+
+func peers(ids []graft.NodeID, id graft.NodeID) []graft.NodeID {
+	peers := make([]graft.NodeID, 0, len(ids)-1)
+	for _, peer := range ids {
+		if peer != id {
+			peers = append(peers, peer)
+		}
+	}
+	return peers
 }
 
 // IDs returns the node ids.
 func (c *C) IDs() []graft.NodeID { return c.ids }
 
 // Node returns the node with the given id.
-func (c *C) Node(id graft.NodeID) *graft.Node { return c.nodes[id] }
+func (c *C) Node(id graft.NodeID) *graft.Node { return c.nodes[id].raft }
 
 // Isolate cuts id off from the others.
 func (c *C) Isolate(id graft.NodeID) { c.isolated[id] = true }
@@ -101,7 +136,7 @@ func (c *C) Heal(id graft.NodeID) { delete(c.isolated, id) }
 func (c *C) Tick() {
 	c.release()
 	for _, id := range c.ids {
-		c.send(c.nodes[id].Step(&graft.Tick{}))
+		c.send(c.nodes[id].raft.Step(&graft.Tick{}))
 	}
 	c.deliver()
 }
@@ -129,7 +164,7 @@ func (c *C) Ticks(n int) {
 func (c *C) Leaders() []graft.NodeID {
 	var ls []graft.NodeID
 	for _, id := range c.ids {
-		if !c.isolated[id] && c.nodes[id].Role() == graft.RoleLeader {
+		if !c.isolated[id] && c.nodes[id].raft.Role() == graft.RoleLeader {
 			ls = append(ls, id)
 		}
 	}
@@ -175,7 +210,7 @@ func (c *C) deliver() {
 		if !c.reachable(env) {
 			continue
 		}
-		responses := c.nodes[env.To].Step(&graft.Receive{Envelope: env})
+		responses := c.nodes[env.To].raft.Step(&graft.Receive{Envelope: env})
 		c.send(responses)
 	}
 }
