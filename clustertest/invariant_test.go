@@ -40,3 +40,20 @@ func FuzzElectionSafety(f *testing.F) {
 		}
 	})
 }
+
+/* Missing invariants tests
+
+1. Les 5 propriétés de la Figure 3 (le cœur)
+- Leader Append-Only : un leader n'écrase ni ne supprime jamais d'entrée de son propre log. Tant qu'un nœud est leader d'un terme, chaque PersistEntries qu'il émet commence après son dernier index.
+- Log Matching : si deux nœuds ont une entrée avec le même index et le même terme, leurs logs sont identiques jusqu'à cet index.
+- Leader Completeness : quand un nœud devient leader, son log contient toutes les entrées déjà commitées, quel que soit le nœud qui les a commitées.
+- State Machine Safety : deux nœuds ne commitent jamais deux entrées différentes au même index. On le vérifie avec une table globale index → entrée commitée.
+
+2. Invariants par nœud (simples, attrapent beaucoup de bugs)
+- Term monotone : Term() et le term de PersistState ne diminuent jamais.
+- Un vote par terme : pour un même terme, VotedFor ne passe jamais d'un candidat à un autre. Il peut seulement passer de None à un candidat.
+- Commit monotone : chaque Commit{Index} est plus grand que le précédent.
+- Commit dans le log : on ne commite jamais au-delà de son log persisté.
+- Commit durable : une fois Commit{i} émis, aucun PersistEntries ultérieur ne commence à un index ≤ i. Une entrée commitée ne change plus.
+
+*/

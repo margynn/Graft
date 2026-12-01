@@ -44,12 +44,12 @@ func WithChaos() Option {
 // Chaos parameters (WithChaos), in percent, drawn with rng.IntN(100). They only degrade
 // messages the topology allows (see reachable): chaos never reconnects an isolated node.
 const (
-	chaosDropPercent      = 10 // message lost
-	chaosDuplicatePercent = 5  // message delivered twice, the copy one tick later or more
-	chaosShufflePercent   = 30 // this tick's messages delivered in random order
+	chaosDropPercent      = 20 // message lost
+	chaosDuplicatePercent = 20 // message delivered twice, the copy one tick later or more
+	chaosShufflePercent   = 50 // this tick's messages delivered in random order
 	// Message held back one more tick, re-drawn every tick: latency is geometric, P(k
 	// ticks) = 0.8^k, far below ElectionTicks in practice. Raise it for more latency.
-	chaosDelayPercent = 80
+	chaosDelayPercent = 30
 )
 
 // New returns a cluster of n nodes with ids 1..n, all followers at term 0.
