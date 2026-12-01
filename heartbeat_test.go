@@ -325,8 +325,8 @@ func TestHeartbeat(t *testing.T) {
 			n.volatile.commitIndex = tt.commit
 			n.role.(*leader).nextIndex = tt.next
 			got := n.heartbeat()
-			want := make([]Output, 0, len(n.peers))
-			for _, peer := range n.peers {
+			want := make([]Output, 0, n.peers.len())
+			for _, peer := range n.peers.all() {
 				m := tt.want[peer]
 				want = append(want, n.send(peer, &m))
 			}

@@ -31,8 +31,8 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	last := n.persistent.log.lastIndex()
 	got := n.step(&Propose{Data: []byte("x")})
 
-	if len(got) != 2+len(n.peers) {
-		t.Fatalf("got %d outputs, want %d", len(got), 2+len(n.peers))
+	if len(got) != 2+n.peers.len() {
+		t.Fatalf("got %d outputs, want %d", len(got), 2+n.peers.len())
 	}
 	wantPersist := &PersistEntries{
 		Entries: []Entry{{Data: []byte("x"), Term: 2, Index: last + 1}},
@@ -48,7 +48,7 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	if len(e) != 1 || !bytes.Equal(e[0].Data, []byte("x")) || e[0].Term != 2 {
 		t.Fatalf("log tail = %+v", e)
 	}
-	for i, p := range n.peers {
+	for i, p := range n.peers.all() {
 		s, ok := got[2+i].(*Send)
 		if !ok || s.To != p {
 			t.Fatalf("output %d = %+v, want Send to %d", 2+i, got[2+i], p)

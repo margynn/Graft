@@ -129,6 +129,35 @@ func TestStepDropsMisrouted(t *testing.T) {
 	}
 }
 
+func TestStepDropsMessagesFromNonPeers(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]Message{
+		"pre-vote":                &PreVote{Term: 9},
+		"pre-vote response":       &PreVoteResponse{Term: 9, VoteGranted: true},
+		"request vote":            &RequestVote{Term: 9},
+		"request vote response":   &RequestVoteResponse{Term: 9, VoteGranted: true},
+		"append entries":          &AppendEntries{Term: 9},
+		"append entries response": &AppendEntriesResponse{Term: 9, Success: true},
+	}
+	for name, message := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			n := leaderAt(2)
+			l := n.role.(*leader)
+			if out := n.step(recv(99, message)); out != nil {
+				t.Fatalf("non-peer produced outputs: %v", out)
+			}
+			if n.role != l || n.persistent.currentTerm != 2 || n.lead != 1 ||
+				n.persistent.votedFor != 1 || n.elapsed != 0 ||
+				len(l.recentActive) != 0 || len(l.matchIndex) != 2 || len(l.nextIndex) != 2 {
+				t.Fatalf("non-peer changed node state: %+v", n)
+			}
+		})
+	}
+}
+
 func TestStepCheckQuorum(t *testing.T) {
 	t.Parallel()
 

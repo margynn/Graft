@@ -84,7 +84,7 @@ func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
 			)
 		}
 	}
-	s := newNodeState(id, slices.Clone(peers), o.seed)
+	s := newNodeState(id, peers, o.seed)
 	s.persistent = persistentState{
 		log:         raftLog{entries: o.entries},
 		currentTerm: o.hardState.Term,
@@ -113,7 +113,7 @@ func (n *Node) Leader() NodeID {
 type nodeState struct {
 	rng             *rand.Rand
 	role            role
-	peers           []NodeID
+	peers           peers
 	persistent      persistentState
 	volatile        volatileState
 	id              NodeID
@@ -139,7 +139,7 @@ type volatileState struct {
 func newNodeState(id NodeID, peers []NodeID, seed uint64) *nodeState {
 	n := &nodeState{
 		id:    id,
-		peers: peers,
+		peers: newPeers(peers),
 		role:  &follower{},
 		// Timing jitter, not security.
 		rng: rand.New(rand.NewPCG(seed, uint64(id))), //nolint:gosec // see above
@@ -185,11 +185,11 @@ func (n *nodeState) becomeCandidate() {
 // becomeLeader takes leadership and initializes replication state (§5.3).
 func (n *nodeState) becomeLeader() {
 	l := &leader{
-		nextIndex:    make(map[NodeID]Index, len(n.peers)),
-		matchIndex:   make(map[NodeID]Index, len(n.peers)),
-		recentActive: make(map[NodeID]struct{}, len(n.peers)),
+		nextIndex:    make(map[NodeID]Index, n.peers.len()),
+		matchIndex:   make(map[NodeID]Index, n.peers.len()),
+		recentActive: make(map[NodeID]struct{}, n.peers.len()),
 	}
-	for _, p := range n.peers {
+	for _, p := range n.peers.all() {
 		l.nextIndex[p] = n.persistent.log.lastIndex() + 1
 		l.matchIndex[p] = 0
 	}
@@ -200,7 +200,7 @@ func (n *nodeState) becomeLeader() {
 
 // quorum is the majority size of the cluster, self included.
 func (n *nodeState) quorum() int {
-	return (len(n.peers)+1)/2 + 1
+	return (n.peers.len()+1)/2 + 1
 }
 
 // checkQuorum reports whether a majority (self included) responded during the last

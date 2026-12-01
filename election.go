@@ -13,8 +13,8 @@ func (n *nodeState) preCampaign() []Output {
 	if n.quorum() == 1 {
 		return n.campaign()
 	}
-	out := make([]Output, 0, len(n.peers))
-	for _, p := range n.peers {
+	out := make([]Output, 0, n.peers.len())
+	for _, p := range n.peers.all() {
 		out = append(out, n.send(p, &PreVote{
 			Term:         n.persistent.currentTerm + 1,
 			LastLogIndex: n.persistent.log.lastIndex(),
@@ -33,8 +33,8 @@ func (n *nodeState) campaign() []Output {
 	if n.quorum() == 1 {
 		return n.takeLead()
 	}
-	out := make([]Output, 0, len(n.peers))
-	for _, p := range n.peers {
+	out := make([]Output, 0, n.peers.len())
+	for _, p := range n.peers.all() {
 		out = append(out, n.send(p, &RequestVote{
 			Term:         n.persistent.currentTerm,
 			LastLogIndex: n.persistent.log.lastIndex(),

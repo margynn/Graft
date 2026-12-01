@@ -7,8 +7,8 @@ func (n *nodeState) heartbeat() []Output {
 	if !ok {
 		return nil // no longer leader
 	}
-	out := make([]Output, 0, len(n.peers))
-	for _, p := range n.peers {
+	out := make([]Output, 0, n.peers.len())
+	for _, p := range n.peers.all() {
 		out = append(out, n.sendAppendEntries(p, l.nextIndex[p]))
 	}
 	return out
@@ -108,7 +108,7 @@ func (n *nodeState) advanceCommit() {
 			continue
 		}
 		count := 1 // The leader itself holds every entry in its log.
-		for _, peer := range n.peers {
+		for _, peer := range n.peers.all() {
 			if l.matchIndex[peer] >= index {
 				count++
 			}

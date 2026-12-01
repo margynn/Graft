@@ -14,7 +14,7 @@ func TestBecomeLeaderInitializesNextIndex(t *testing.T) {
 	n.becomeLeader()
 
 	l := n.role.(*leader)
-	for _, peer := range n.peers {
+	for _, peer := range n.peers.all() {
 		if got := l.nextIndex[peer]; got != 3 {
 			t.Errorf("nextIndex[%d] = %d, want 3", peer, got)
 		}
@@ -90,8 +90,8 @@ func TestNewNodeClonesPeers(t *testing.T) {
 		t.Fatal(err)
 	}
 	peers[0] = 9
-	if n.s.peers[0] != 2 {
-		t.Fatalf("peers aliased: %v", n.s.peers)
+	if n.s.peers.at(0) != 2 || !n.s.peers.contains(2) || n.s.peers.contains(9) {
+		t.Fatalf("peers aliased or membership changed: %v", n.s.peers)
 	}
 }
 
