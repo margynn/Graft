@@ -1,6 +1,7 @@
 package graft
 
 import (
+	"bytes"
 	"reflect"
 	"slices"
 	"testing"
@@ -264,5 +265,70 @@ func TestRaftLogRetryIndex(t *testing.T) {
 			t.Errorf("%s: retryIndex(%d, %d) = %d, want %d",
 				tt.name, tt.conflictIndex, tt.conflictTerm, got, tt.want)
 		}
+	}
+}
+
+func TestRaftLogEntriesFrom(t *testing.T) {
+	t.Parallel()
+	entries := []Entry{
+		{Data: []byte("aa")},
+		{Data: []byte("bbb")},
+		{Data: []byte("cccc")},
+	}
+	cases := map[string]struct {
+		index    Index
+		maxBytes int
+		want     []Entry
+	}{
+		"all entries fit": {
+			index:    1,
+			maxBytes: 9,
+			want:     entries,
+		},
+		"exact boundary": {
+			index:    1,
+			maxBytes: 5,
+			want:     entries[:2],
+		},
+		"next entry exceeds limit": {
+			index:    1,
+			maxBytes: 4,
+			want:     entries[:1],
+		},
+		"first entry exceeds limit": {
+			index:    1,
+			maxBytes: 1,
+			want:     entries[:1],
+		},
+		"zero limit returns one entry": {
+			index:    1,
+			maxBytes: 0,
+			want:     entries[:1],
+		},
+		"starts at requested index": {
+			index:    2,
+			maxBytes: 3,
+			want:     entries[1:2],
+		},
+		"no entries from index": {
+			index:    4,
+			maxBytes: 10,
+			want:     nil,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			log := raftLog{entries}
+			got := log.entriesFrom(tc.index, tc.maxBytes)
+
+			if !slices.EqualFunc(got, tc.want, func(a, b Entry) bool {
+				return bytes.Equal(a.Data, b.Data)
+			}) {
+				t.Fatalf("entriesFrom(%d, %d) = %v, want %v",
+					tc.index, tc.maxBytes, got, tc.want)
+			}
+		})
 	}
 }

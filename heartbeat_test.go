@@ -6,6 +6,78 @@ import (
 	"testing"
 )
 
+// TestOnAppendEntries checks term handling before any log processing.
+func TestOnAppendEntries(t *testing.T) {
+	t.Parallel()
+
+	entries := []Entry{{Index: 1, Term: 2}}
+	tests := map[string]struct {
+		term       Term
+		wantLeader NodeID
+		wantOut    []Output
+	}{
+		"stale term rejected without changing follower": {
+			term:       1,
+			wantLeader: None,
+			wantOut: []Output{
+				&Send{
+					Envelope{
+						From:    1,
+						To:      2,
+						Message: &AppendEntriesResponse{Term: 2},
+					},
+				},
+			},
+		},
+		"current term records leader": {
+			term:       2,
+			wantLeader: 2,
+			wantOut: []Output{
+				&Send{
+					Envelope{
+						From:    1,
+						To:      2,
+						Message: &AppendEntriesResponse{Term: 2, Success: true, MatchIndex: 1},
+					},
+				},
+			},
+		},
+		"higher term steps down and records leader": {
+			term:       3,
+			wantLeader: 2,
+			wantOut: []Output{
+				&PersistState{Term: 3},
+				&Send{
+					Envelope{
+						From:    1,
+						To:      2,
+						Message: &AppendEntriesResponse{Term: 3, Success: true, MatchIndex: 1},
+					},
+				},
+			},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			n := newNodeState(1, []NodeID{2, 3}, 0)
+			n.persistent.currentTerm = 2
+			n.persistent.log = raftLog{entries: entries}
+			got := n.step(recv(2, &AppendEntries{Term: tt.term, PrevLogIndex: 1, PrevLogTerm: 2}))
+			if !reflect.DeepEqual(got, tt.wantOut) {
+				t.Errorf("outputs = %#v, want %#v", got, tt.wantOut)
+			}
+			if n.persistent.currentTerm != max(Term(2), tt.term) || n.lead != tt.wantLeader ||
+				n.role.kind() != RoleFollower || !reflect.DeepEqual(n.persistent.log.entries, entries) {
+				t.Errorf("state: term=%d leader=%d role=%s log=%v", n.persistent.currentTerm,
+					n.lead, n.role.kind(), n.persistent.log.entries)
+			}
+		})
+	}
+}
+
 func TestAppendEntriesResponseProgress(t *testing.T) {
 	t.Parallel()
 
