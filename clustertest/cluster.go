@@ -17,15 +17,16 @@ type C struct {
 	nodes map[graft.NodeID]*member
 
 	// Topology.
-	isolated map[graft.NodeID]bool
+	isolated map[graft.NodeID]struct{}
+	crashed  map[graft.NodeID]struct{}
 
 	// Communication.
 	inflight []graft.Envelope
 	delayed  []graft.Envelope
 
 	// Chaos testing.
-	rng   *rand.Rand
-	chaos bool
+	rng  *rand.Rand
+	opts options
 
 	// Invariants (see invariants.go).
 	leaders   map[graft.Term]graft.NodeID // Election Safety: the leader of each term
@@ -69,7 +70,9 @@ const (
 	chaosDropPercent      = 20 // message lost
 	chaosDuplicatePercent = 20 // message delivered twice, the copy one tick later or more
 	chaosShufflePercent   = 50 // this tick's messages delivered in random order
-	chaosDelayPercent     = 20 // latency is geometric, P(k ticks) = 0.X^k
+	chaosDelayPercent     = 50 // latency is geometric, P(k ticks) = 0.X^k
+	chaosCrashPercent     = 5  // a live node crashes this tick
+	chaosRestartPercent   = 40 // a chaos-crashed node restarts this tick
 )
 
 // New returns a cluster of n nodes with ids 1..n, all followers at term 0.
@@ -81,10 +84,11 @@ func New(n int, opts ...Option) (*C, error) {
 	c := &C{
 		ids:      makeIDs(n),
 		nodes:    make(map[graft.NodeID]*member, n),
-		isolated: make(map[graft.NodeID]bool),
+		isolated: make(map[graft.NodeID]struct{}),
+		crashed:  make(map[graft.NodeID]struct{}),
 		leaders:  make(map[graft.Term]graft.NodeID),
 		rng:      rand.New(rand.NewPCG(o.seed, 0)), //nolint:gosec // Timing jitter, not security.
-		chaos:    o.chaos,
+		opts:     o,
 	}
 	for _, id := range c.ids {
 		node, err := graft.NewNode(id, peers(c.ids, id), graft.WithSeed(o.seed))
@@ -133,14 +137,95 @@ func (c *C) Node(id graft.NodeID) *graft.Node { return c.nodes[id].raft }
 // Term returns the persisted term of id.
 func (c *C) Term(id graft.NodeID) graft.Term { return c.nodes[id].disk.state.Term }
 
+// Committed returns the number of committed logs.
+func (c *C) Committed() int { return len(c.committed) }
+
 // Isolate cuts id off from the others.
-func (c *C) Isolate(id graft.NodeID) { c.isolated[id] = true }
+func (c *C) Isolate(id graft.NodeID) {
+	if c.opts.chaos {
+		panic("do not use with chaos")
+	}
+	c.isolated[id] = struct{}{}
+}
 
 // Heal reconnects id.
-func (c *C) Heal(id graft.NodeID) { delete(c.isolated, id) }
+func (c *C) Heal(id graft.NodeID) {
+	if c.opts.chaos {
+		panic("do not use with chaos")
+	}
+	delete(c.isolated, id)
+}
+
+// Crash stops id: its volatile state (node, commit) is lost, its disk is kept. A crashed
+// node neither ticks, sends nor receives until Restart.
+func (c *C) Crash(id graft.NodeID) {
+	if c.opts.chaos {
+		panic("do not use with chaos")
+	}
+	c.crash(id)
+}
+
+func (c *C) crash(id graft.NodeID) {
+	c.crashed[id] = struct{}{}
+	c.nodes[id].commit = graft.Index(0)
+	c.nodes[id].raft = nil
+}
+
+// Restart brings a crashed id back from its disk (term, vote, log), as after a reboot.
+// No-op if id is not crashed. Fails if graft rejects the disk content.
+func (c *C) Restart(id graft.NodeID) error {
+	if c.opts.chaos {
+		panic("do not use with chaos")
+	}
+	return c.restart(id)
+}
+
+func (c *C) restart(id graft.NodeID) error {
+	if _, ok := c.crashed[id]; !ok {
+		return nil // no-op on healthy node
+	}
+	node, err := graft.NewNode(
+		id,
+		peers(c.ids, id),
+		graft.WithSeed(c.opts.seed),
+		graft.WithEntries(c.nodes[id].disk.log),
+		graft.WithHardState(c.nodes[id].disk.state),
+	)
+	if err != nil {
+		return fmt.Errorf("node %d restart: %w", id, err)
+	}
+	delete(c.crashed, id)
+	c.nodes[id].raft = node
+	return nil
+}
+
+func (c *C) crashes() error {
+	if !c.opts.chaos {
+		return nil
+	}
+	for _, id := range c.ids {
+		// Restart crashed nodes
+		if _, crashed := c.crashed[id]; crashed {
+			if c.rng.IntN(100) < chaosRestartPercent {
+				if err := c.restart(id); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		// Crash new nodes
+		if c.rng.IntN(100) < chaosCrashPercent {
+			c.crash(id)
+		}
+	}
+	return nil
+}
 
 // Propose an entry to a node.
 func (c *C) Propose(id graft.NodeID) (*graft.ProposalResult, error) {
+	if _, ok := c.crashed[id]; ok {
+		return &graft.ProposalResult{Accepted: false}, nil
+	}
 	out, err := c.step(id, &graft.Propose{
 		Data: randomBytes(c.rng, 32),
 	})
@@ -166,8 +251,14 @@ func randomBytes(r *rand.Rand, n int) []byte {
 // the network delivers this tick's messages, including the replies they trigger, until
 // none is left. Messages held back by chaos wait for a later tick.
 func (c *C) Tick() error {
+	if err := c.crashes(); err != nil {
+		return err
+	}
 	c.release()
 	for _, id := range c.ids {
+		if _, ok := c.crashed[id]; ok {
+			continue
+		}
 		if _, err := c.step(id, &graft.Tick{}); err != nil {
 			return err
 		}
@@ -204,7 +295,9 @@ func (c *C) Ticks(n int) error {
 func (c *C) Leaders() []graft.NodeID {
 	var ls []graft.NodeID
 	for _, id := range c.ids {
-		if !c.isolated[id] && c.nodes[id].raft.Role() == graft.RoleLeader {
+		_, isolated := c.isolated[id]
+		_, crashed := c.crashed[id]
+		if !isolated && !crashed && c.nodes[id].raft.Role() == graft.RoleLeader {
 			ls = append(ls, id)
 		}
 	}
@@ -271,14 +364,14 @@ func (c *C) send(s *graft.Send) {
 	if !c.reachable(s.Envelope) {
 		return // unplugged: always dropped, chaos never sees it
 	}
-	if c.chaos && c.rng.IntN(100) < chaosDropPercent {
+	if c.opts.chaos && c.rng.IntN(100) < chaosDropPercent {
 		return // plugged but bad cable: sometimes dropped
 	}
-	if c.chaos && c.rng.IntN(100) < chaosDuplicatePercent {
+	if c.opts.chaos && c.rng.IntN(100) < chaosDuplicatePercent {
 		// The copy arrives a tick later or more: no duplicate storm within one tick.
 		c.delayed = append(c.delayed, s.Envelope)
 	}
-	if c.chaos && c.rng.IntN(100) < chaosDelayPercent {
+	if c.opts.chaos && c.rng.IntN(100) < chaosDelayPercent {
 		c.delayed = append(c.delayed, s.Envelope) // latency
 		return
 	}
@@ -288,7 +381,7 @@ func (c *C) send(s *graft.Send) {
 // deliver processes this tick's messages in FIFO order (sometimes shuffled under chaos)
 // until the queue is empty.
 func (c *C) deliver() error {
-	if c.chaos && c.rng.IntN(100) < chaosShufflePercent {
+	if c.opts.chaos && c.rng.IntN(100) < chaosShufflePercent {
 		c.rng.Shuffle(len(c.inflight), func(i, j int) {
 			c.inflight[i], c.inflight[j] = c.inflight[j], c.inflight[i]
 		})
@@ -309,7 +402,11 @@ func (c *C) deliver() error {
 	return nil
 }
 
-// reachable reports whether env can cross the network: neither end is isolated.
+// reachable reports whether env can cross the network: neither end is isolated or
+// crashed. Messages in flight from a node that crashed since are dropped too.
 func (c *C) reachable(env graft.Envelope) bool {
-	return !c.isolated[env.From] && !c.isolated[env.To]
+	_, fromIsolated := c.isolated[env.From]
+	_, toIsolated := c.isolated[env.To]
+	_, toCrashed := c.crashed[env.To]
+	return !fromIsolated && !toIsolated && !toCrashed
 }

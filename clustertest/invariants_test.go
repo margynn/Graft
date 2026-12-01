@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
+	"github.com/margynn/graft"
 	cluster "github.com/margynn/graft/clustertest"
 )
 
@@ -15,7 +16,11 @@ var seeds = []uint64{
 
 // FuzzInvariants: fuzz the cluster and verify every invariants.go hold.
 func FuzzInvariants(f *testing.F) {
-	for _, seed := range seeds { // hydrate existing seeds
+	for seed := range 100 { // hydrate static seeds
+		f.Add(uint64(seed))
+	}
+
+	for _, seed := range seeds { // hydrate discovered seeds
 		f.Add(seed)
 	}
 
@@ -38,5 +43,12 @@ func FuzzInvariants(f *testing.F) {
 				t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
 			}
 		}
+
+		// Highest term reached: how many elections chaos provoked.
+		var term graft.Term
+		for _, id := range c.IDs() {
+			term = max(term, c.Term(id))
+		}
+		t.Logf("seed=%d committed=%d term=%d", seed, c.Committed(), term)
 	})
 }

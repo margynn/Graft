@@ -20,19 +20,13 @@ Deterministic: safe for CI.
 ## Find a failing seed
 
 ```sh
-go test ./clustertest -run '^$' -fuzz FuzzElectionSafety -fuzztime 60s
+go test ./clustertest -run '^$' -fuzz FuzzInvariants -fuzztime 60s
 ```
-
-- Generates seeds until one fails or `-fuzztime` expires. One `-fuzz` target per run.
-- On failure, Go saves the input to `testdata/fuzz/FuzzElectionSafety/<hash>` and prints
-  its path. The log shows `seed=<n>`.
-- That file is replayed by every `go test` from then on. Commit it, or add the seed to
-  `seeds` and delete the file.
 
 ## Replay a seed
 
 ```sh
-go test ./clustertest -run 'FuzzElectionSafety/<hash>' -v
+go test ./clustertest -run 'FuzzInvariants/<hash>' -v
 ```
 
 `-v` prints `seed=<n>` for every run, even passing ones.
