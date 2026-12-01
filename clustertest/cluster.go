@@ -139,6 +139,29 @@ func (c *C) Isolate(id graft.NodeID) { c.isolated[id] = true }
 // Heal reconnects id.
 func (c *C) Heal(id graft.NodeID) { delete(c.isolated, id) }
 
+// Propose an entry to a node.
+func (c *C) Propose(id graft.NodeID) (*graft.ProposalResult, error) {
+	out, err := c.step(id, &graft.Propose{
+		Data: randomBytes(c.rng, 32),
+	})
+	if err != nil {
+		return nil, err
+	}
+	res, err := checkProposal(out)
+	if err != nil {
+		return nil, fmt.Errorf("node %d, input *graft.Propose: %w", id, err)
+	}
+	return res, nil
+}
+
+func randomBytes(r *rand.Rand, n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(r.Uint64()) //nolint:gosec // generator.
+	}
+	return b
+}
+
 // Tick runs one round: delayed messages may arrive, every node advances one tick, then
 // the network delivers this tick's messages, including the replies they trigger, until
 // none is left. Messages held back by chaos wait for a later tick.

@@ -122,14 +122,17 @@ func TestCheckQuorumIsolatedLeaderStepsDown(t *testing.T) {
 
 /* Additional tests
 
-Oui, quatre scénarios sur réseau parfait :
+quatre scénarios sur réseau parfait :
 
-- Stabilité : un leader en bonne santé reste leader. Le term ne bouge pas pendant 10 * ElectionTicks.
-- Minorité : avec 5 nœuds, on isole 2 nœuds. Ils ne deviennent jamais leader et leur term ne bouge pas (PreVote). La majorité garde son leader.
+- Stabilité : u
+	n leader en bonne santé reste leader. Le term ne bouge pas pendant 10 * ElectionTicks.
+- Minorité :
+	avec 5 nœuds, on isole 2 nœuds.
+	Ils ne deviennent jamais leader et leur term ne bouge pas (PreVote).
+	La majorité garde son leader.
 - Leader dans la minorité (split brain) : partition 3 + 2, avec le leader côté 2.
     - La majorité élit un nouveau leader, à un term supérieur.
     - L'ancien abdique (CheckQuorum).
     - Après Heal, il suit le nouveau leader et adopte son term.
 - No-op commitée : après l'élection, tous les nœuds commitent l'index 1. Il faut un accesseur c.Commit(id).
-
 */

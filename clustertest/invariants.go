@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -24,9 +25,10 @@ import (
 //   - Envelope: a node only sends from its own id.
 
 // checkOrder checks the I/O contract within one Step (io.go): no Send before a Persist*
-// (persist before send, Figure 2), and Commit last (applied only once persisted).
+// (persist before send, Figure 2), Commit last (applied only once persisted), and at
+// most one ProposalResult (one per Propose, see checkProposal).
 func checkOrder(out []graft.Output) error {
-	sent := false
+	sent, proposals := false, 0
 	for i, o := range out {
 		switch o.(type) {
 		case *graft.PersistState, *graft.PersistEntries:
@@ -40,9 +42,24 @@ func checkOrder(out []graft.Output) error {
 				return fmt.Errorf("output %d: Commit not last of %d", i, len(out))
 			}
 		case *graft.ProposalResult:
+			proposals++
+			if proposals > 1 {
+				return fmt.Errorf("output %d: several ProposalResult", i)
+			}
 		}
 	}
 	return nil
+}
+
+// checkProposal checks the outputs of a Propose: exactly one ProposalResult, anywhere
+// (checkOrder already rejects more than one), and returns it.
+func checkProposal(out []graft.Output) (*graft.ProposalResult, error) {
+	for _, o := range out {
+		if r, ok := o.(*graft.ProposalResult); ok {
+			return r, nil
+		}
+	}
+	return nil, errors.New("no ProposalResult for a Propose")
 }
 
 // checkState checks a PersistState against the previous one (Figure 2): currentTerm
@@ -53,7 +70,12 @@ func checkState(old, next graft.PersistState) error {
 		return fmt.Errorf("term decreases: %d -> %d", old.Term, next.Term)
 	}
 	if next.Term == old.Term && old.VotedFor != graft.None && next.VotedFor != old.VotedFor {
-		return fmt.Errorf("vote changed in term %d: %d -> %d", next.Term, old.VotedFor, next.VotedFor)
+		return fmt.Errorf(
+			"vote changed in term %d: %d -> %d",
+			next.Term,
+			old.VotedFor,
+			next.VotedFor,
+		)
 	}
 	return nil
 }
@@ -70,10 +92,18 @@ func checkEntries(node *member, entries []graft.Entry, isLeader bool) error {
 		return fmt.Errorf("PersistEntries from %d, disk log ends at %d", from, last)
 	}
 	if from <= node.commit {
-		return fmt.Errorf("PersistEntries from %d rewrites committed entries (commit %d)", from, node.commit)
+		return fmt.Errorf(
+			"PersistEntries from %d rewrites committed entries (commit %d)",
+			from,
+			node.commit,
+		)
 	}
 	if isLeader && from != last+1 {
-		return fmt.Errorf("Leader Append-Only: leader rewrites its log from %d, last index %d", from, last)
+		return fmt.Errorf(
+			"leader append-only: leader rewrites its log from %d, last index %d",
+			from,
+			last,
+		)
 	}
 	return checkLog(slices.Concat(node.disk.log[:from-1], entries), node.disk.state.Term)
 }
@@ -87,10 +117,20 @@ func checkLog(log []graft.Entry, term graft.Term) error {
 			return fmt.Errorf("log position %d holds index %d", i+1, e.Index)
 		}
 		if i > 0 && e.Term < log[i-1].Term {
-			return fmt.Errorf("log term decreases at index %d: %d < %d", e.Index, e.Term, log[i-1].Term)
+			return fmt.Errorf(
+				"log term decreases at index %d: %d < %d",
+				e.Index,
+				e.Term,
+				log[i-1].Term,
+			)
 		}
 		if e.Term > term {
-			return fmt.Errorf("log index %d has term %d above current term %d", e.Index, e.Term, term)
+			return fmt.Errorf(
+				"log index %d has term %d above current term %d",
+				e.Index,
+				e.Term,
+				term,
+			)
 		}
 	}
 	return nil
@@ -104,17 +144,17 @@ func (c *C) checkCommit(node *member, index graft.Index) error {
 	if index <= node.commit {
 		return fmt.Errorf("commit does not advance: %d -> %d", node.commit, index)
 	}
-	if int(index) > len(node.disk.log) {
+	if index > graft.Index(len(node.disk.log)) {
 		return fmt.Errorf("commit %d beyond disk log end %d", index, len(node.disk.log))
 	}
 	for i := node.commit + 1; i <= index; i++ {
 		e := node.disk.log[i-1]
-		if int(i) > len(c.committed) {
+		if i > graft.Index(len(c.committed)) {
 			c.committed = append(c.committed, e) // first commit of this index
 			continue
 		}
 		if !sameEntry(c.committed[i-1], e) {
-			return fmt.Errorf("State Machine Safety: index %d committed as %+v, now %+v",
+			return fmt.Errorf("state machine safety: index %d committed as %+v, now %+v",
 				i, c.committed[i-1], e)
 		}
 	}
@@ -124,7 +164,7 @@ func (c *C) checkCommit(node *member, index graft.Index) error {
 // checkSend checks a Send: the node builds the Envelope, so From is always its own id.
 func checkSend(id graft.NodeID, s *graft.Send) error {
 	if s.From != id {
-		return fmt.Errorf("Send from %d by node %d", s.From, id)
+		return fmt.Errorf("send from %d by node %d", s.From, id)
 	}
 	return nil
 }
@@ -142,7 +182,7 @@ func (c *C) checkLeader(id graft.NodeID, wasLeader bool) error {
 		return fmt.Errorf("leader of term %d voted for %d", term, node.disk.state.VotedFor)
 	}
 	if l, ok := c.leaders[term]; ok && l != id {
-		return fmt.Errorf("Election Safety: two leaders in term %d: %d and %d", term, l, id)
+		return fmt.Errorf("election safety: two leaders in term %d: %d and %d", term, l, id)
 	}
 	c.leaders[term] = id
 	if wasLeader {
@@ -150,7 +190,11 @@ func (c *C) checkLeader(id graft.NodeID, wasLeader bool) error {
 	}
 	for i, e := range c.committed {
 		if i >= len(node.disk.log) || !sameEntry(node.disk.log[i], e) {
-			return fmt.Errorf("Leader Completeness: leader of term %d misses committed %+v", term, e)
+			return fmt.Errorf(
+				"leader completeness: leader of term %d misses committed %+v",
+				term,
+				e,
+			)
 		}
 	}
 	return nil
@@ -169,8 +213,13 @@ func (c *C) checkLogMatching() error {
 			}
 			for j := range k {
 				if !sameEntry(la[j], lb[j]) {
-					return fmt.Errorf("Log Matching: nodes %d and %d match at index %d but differ at %d",
-						a, b, k, j+1)
+					return fmt.Errorf(
+						"log matching: nodes %d and %d match at index %d but differ at %d",
+						a,
+						b,
+						k,
+						j+1,
+					)
 				}
 			}
 		}
