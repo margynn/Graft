@@ -50,7 +50,7 @@ func (t MessageType) String() string {
 	case MsgAppendEntriesResponse:
 		return "AppendEntriesResponse"
 	default:
-		panic("unknown message type")
+		return "unknown"
 	}
 }
 

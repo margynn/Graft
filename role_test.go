@@ -1,6 +1,9 @@
 package graft
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestLeaderAcknowledge(t *testing.T) {
 	t.Parallel()
@@ -120,5 +123,20 @@ func TestLeaderBackoff(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRolesNames(t *testing.T) {
+	t.Parallel()
+	for m, want := range map[Role]string{
+		RoleFollower:        "follower",
+		RoleCandidate:       "candidate",
+		RolePreCandidate:    "pre_candidate",
+		RoleLeader:          "leader",
+		Role(math.MaxUint8): "unknown",
+	} {
+		if got := m.String(); got != want {
+			t.Fatalf("%v = %s, want %s", m, got, want)
+		}
 	}
 }

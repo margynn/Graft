@@ -21,7 +21,7 @@ func (r Role) String() string {
 	case RoleLeader:
 		return "leader"
 	default:
-		panic("unknown role")
+		return "unknown"
 	}
 }
 
