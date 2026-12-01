@@ -140,6 +140,9 @@ func (c *C) Term(id graft.NodeID) graft.Term { return c.nodes[id].disk.state.Ter
 // Committed returns the number of committed logs.
 func (c *C) Committed() int { return len(c.committed) }
 
+// Commit returns the commit index of id.
+func (c *C) Commit(id graft.NodeID) graft.Index { return c.nodes[id].commit }
+
 // Isolate cuts id off from the others.
 func (c *C) Isolate(id graft.NodeID) {
 	if c.opts.chaos {

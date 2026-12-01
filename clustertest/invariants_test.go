@@ -10,45 +10,50 @@ import (
 
 // seeds always run with `go test`, as fuzz corpus. Add here every seed that once failed,
 // so it stays a regression test. Fuzzing (see README) explores other seeds.
-var seeds = []uint64{
-	42,
-}
+var seeds = []uint64{}
 
-// FuzzInvariants: fuzz the cluster and verify every invariants.go hold.
+// FuzzInvariants fuzzes the cluster and verifies all invariants.
 func FuzzInvariants(f *testing.F) {
-	for seed := range 100 { // hydrate static seeds
+	for seed := range 100 {
 		f.Add(uint64(seed))
 	}
-
-	for _, seed := range seeds { // hydrate discovered seeds
+	for _, seed := range seeds {
 		f.Add(seed)
 	}
 
 	f.Fuzz(func(t *testing.T, seed uint64) {
-		t.Logf("seed=%d", seed) // shown on failure and with -v; replay with the README command
-
 		c := newCluster(t, 20, cluster.WithSeed(seed), cluster.WithChaos())
 		rng := rand.New(rand.NewPCG(seed, 1))
-		for tick := range 100 {
+		ids := c.IDs()
+
+		for tick := range 10 * graft.ElectionTicks {
 			if err := c.Tick(); err != nil {
 				t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
 			}
-			// One proposal per tick: to a leader if any, so the log grows; otherwise to a
-			// random node, which rejects it.
-			id := c.IDs()[rng.IntN(len(c.IDs()))]
-			if ls := c.Leaders(); len(ls) > 0 {
-				id = ls[rng.IntN(len(ls))]
+
+			// Prefer a leader to keep the log growing; otherwise, target a random node.
+			targets := c.Leaders()
+			if len(targets) == 0 {
+				targets = ids
 			}
+
+			id := targets[rng.IntN(len(targets))]
 			if _, err := c.Propose(id); err != nil {
+				t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+			}
+
+			from := ids[rng.IntN(len(ids))]
+			to := ids[rng.IntN(len(ids))]
+			if err := c.Transfer(from, to); err != nil {
 				t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
 			}
 		}
 
-		// Highest term reached: how many elections chaos provoked.
 		var term graft.Term
-		for _, id := range c.IDs() {
+		for _, id := range ids {
 			term = max(term, c.Term(id))
 		}
+
 		t.Logf("seed=%d committed=%d term=%d", seed, c.Committed(), term)
 	})
 }
