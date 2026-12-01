@@ -7,9 +7,9 @@ import (
 	cluster "github.com/margynn/graft/clustertest"
 )
 
-func newCluster(t *testing.T, seed uint64) *cluster.C {
+func newCluster(t *testing.T, n int, opts ...cluster.Option) *cluster.C {
 	t.Helper()
-	c, err := cluster.New(3, seed)
+	c, err := cluster.New(n, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

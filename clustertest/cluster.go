@@ -4,6 +4,7 @@ package cluster
 
 import (
 	"fmt"
+	"math/rand/v2"
 
 	"github.com/margynn/graft"
 )
@@ -15,13 +16,39 @@ type C struct {
 	isolated map[graft.NodeID]bool
 	inflight []graft.Envelope // messages sent, not yet delivered
 	ids      []graft.NodeID
+	rng      *rand.Rand
+	chaos    bool
+}
+
+// Option configures Cluster.
+type Option func(*options)
+
+type options struct {
+	chaos bool
+	seed  uint64
+}
+
+// WithSeed makes the randomness deterministic. Default 0.
+func WithSeed(seed uint64) Option {
+	return func(o *options) { o.seed = seed }
+}
+
+// WithChaos makes the network unreliable: drop, latency, reordering. Default: false.
+func WithChaos() Option {
+	return func(o *options) { o.chaos = true }
 }
 
 // NewCluster returns a cluster of n nodes with ids 1..n, all followers at term 0.
-func New(n int, seed uint64) (*C, error) {
+func New(n int, opts ...Option) (*C, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	c := &C{
 		nodes:    map[graft.NodeID]*graft.Node{},
 		isolated: map[graft.NodeID]bool{},
+		rng:      rand.New(rand.NewPCG(o.seed, 0)), //nolint:gosec // Timing jitter, not security.
+		chaos:    o.chaos,
 	}
 	for i := 1; i <= n; i++ {
 		c.ids = append(c.ids, graft.NodeID(i))
@@ -33,7 +60,7 @@ func New(n int, seed uint64) (*C, error) {
 				peers = append(peers, p)
 			}
 		}
-		node, err := graft.NewNode(id, peers, graft.WithSeed(seed))
+		node, err := graft.NewNode(id, peers, graft.WithSeed(o.seed))
 		if err != nil {
 			return nil, fmt.Errorf("node %d: %w", id, err)
 		}

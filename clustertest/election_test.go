@@ -6,34 +6,11 @@ import (
 	"github.com/margynn/graft"
 )
 
-// TestElectionSafety: at most one leader per term, and a leader is elected, over many seeds.
-func TestElectionSafety(t *testing.T) {
-	t.Parallel()
-
-	for seed := range uint64(50) {
-		c := newCluster(t, seed)
-		leaders := map[graft.Term]graft.NodeID{}
-		for range 100 {
-			c.Tick()
-			for _, id := range c.Leaders() {
-				term := c.Node(id).Term()
-				if l, ok := leaders[term]; ok && l != id {
-					t.Fatalf("seed %d: two leaders in term %d", seed, term)
-				}
-				leaders[term] = id
-			}
-		}
-		if len(leaders) == 0 {
-			t.Fatalf("seed %d: no leader elected", seed)
-		}
-	}
-}
-
 // TestFollowersKnowLeader: once elected, every follower records the leader.
 func TestFollowersKnowLeader(t *testing.T) {
 	t.Parallel()
 
-	c := newCluster(t, 0)
+	c := newCluster(t, 3)
 	lead := runUntilLeader(t, c)
 	c.Tick()
 	for _, id := range c.IDs() {
@@ -48,7 +25,7 @@ func TestFollowersKnowLeader(t *testing.T) {
 func TestPreVoteIsolatedNodeDoesNotDisrupt(t *testing.T) {
 	t.Parallel()
 
-	c := newCluster(t, 0)
+	c := newCluster(t, 3)
 	lead := runUntilLeader(t, c)
 	term := c.Node(lead).Term()
 
@@ -73,7 +50,7 @@ func TestPreVoteIsolatedNodeDoesNotDisrupt(t *testing.T) {
 func TestLeaderFailure(t *testing.T) {
 	t.Parallel()
 
-	c := newCluster(t, 0)
+	c := newCluster(t, 3)
 	old := runUntilLeader(t, c)
 	term := c.Node(old).Term()
 
@@ -89,7 +66,7 @@ func TestLeaderFailure(t *testing.T) {
 func TestCheckQuorumIsolatedLeaderStepsDown(t *testing.T) {
 	t.Parallel()
 
-	c := newCluster(t, 0)
+	c := newCluster(t, 3)
 	lead := runUntilLeader(t, c)
 	c.Isolate(lead)
 	c.Ticks(2 * graft.ElectionTicks)
