@@ -1,4 +1,4 @@
-// Package rafttest provides a deterministic simulation harness for graft, driven only
+// Package cluster provides a deterministic simulation harness for graft, driven only
 // through its public API.
 package cluster
 
@@ -9,18 +9,20 @@ import (
 	"github.com/margynn/graft"
 )
 
-// C simulates nodes over an in-memory network with instant, in-order delivery.
-// Isolated nodes neither send nor receive. Persistence is assumed instantaneous.
+// C simulates nodes over an in-memory network. By default delivery is instant and in
+// order; WithChaos makes it unreliable. Isolated nodes neither send nor receive, chaos or
+// not. Persistence is assumed instantaneous.
 type C struct {
 	nodes    map[graft.NodeID]*graft.Node
 	isolated map[graft.NodeID]bool
-	inflight []graft.Envelope // messages sent, not yet delivered
+	inflight []graft.Envelope // messages to deliver this tick
+	delayed  []graft.Envelope // chaos only: messages held back to a later tick
 	ids      []graft.NodeID
 	rng      *rand.Rand
 	chaos    bool
 }
 
-// Option configures Cluster.
+// Option configures New.
 type Option func(*options)
 
 type options struct {
@@ -33,12 +35,24 @@ func WithSeed(seed uint64) Option {
 	return func(o *options) { o.seed = seed }
 }
 
-// WithChaos makes the network unreliable: drop, latency, reordering. Default: false.
+// WithChaos makes the network unreliable: drop, duplication, latency, reordering, all
+// drawn from the seed. Default: false.
 func WithChaos() Option {
 	return func(o *options) { o.chaos = true }
 }
 
-// NewCluster returns a cluster of n nodes with ids 1..n, all followers at term 0.
+// Chaos parameters (WithChaos), in percent, drawn with rng.IntN(100). They only degrade
+// messages the topology allows (see reachable): chaos never reconnects an isolated node.
+const (
+	chaosDropPercent      = 10 // message lost
+	chaosDuplicatePercent = 5  // message delivered twice, the copy one tick later or more
+	chaosShufflePercent   = 30 // this tick's messages delivered in random order
+	// Message held back one more tick, re-drawn every tick: latency is geometric, P(k
+	// ticks) = 0.8^k, far below ElectionTicks in practice. Raise it for more latency.
+	chaosDelayPercent = 80
+)
+
+// New returns a cluster of n nodes with ids 1..n, all followers at term 0.
 func New(n int, opts ...Option) (*C, error) {
 	var o options
 	for _, opt := range opts {
@@ -81,13 +95,28 @@ func (c *C) Isolate(id graft.NodeID) { c.isolated[id] = true }
 // Heal reconnects id.
 func (c *C) Heal(id graft.NodeID) { delete(c.isolated, id) }
 
-// Tick runs one round: every node advances one tick, then the network delivers every
-// message, including the replies they trigger, until no message is in flight.
+// Tick runs one round: delayed messages may arrive, every node advances one tick, then
+// the network delivers this tick's messages, including the replies they trigger, until
+// none is left. Messages held back by chaos wait for a later tick.
 func (c *C) Tick() {
+	c.release()
 	for _, id := range c.ids {
 		c.send(c.nodes[id].Step(&graft.Tick{}))
 	}
 	c.deliver()
+}
+
+// release moves each delayed message to this tick, unless chaos holds it back once more.
+func (c *C) release() {
+	var still []graft.Envelope
+	for _, env := range c.delayed {
+		if c.rng.IntN(100) < chaosDelayPercent {
+			still = append(still, env) // late again
+		} else {
+			c.inflight = append(c.inflight, env)
+		}
+	}
+	c.delayed = still
 }
 
 func (c *C) Ticks(n int) {
@@ -110,17 +139,42 @@ func (c *C) Leaders() []graft.NodeID {
 // send puts the Send outputs on the network, dropping those that cannot be delivered.
 func (c *C) send(out []graft.Output) {
 	for _, o := range out {
-		if s, ok := o.(*graft.Send); ok && c.reachable(s.Envelope) {
-			c.inflight = append(c.inflight, s.Envelope)
+		s, ok := o.(*graft.Send)
+		if !ok || !c.reachable(s.Envelope) {
+			continue // unplugged: always dropped, chaos never sees it
 		}
+		if c.chaos && c.rng.IntN(100) < chaosDropPercent {
+			continue // plugged but bad cable: sometimes dropped
+		}
+		if c.chaos && c.rng.IntN(100) < chaosDuplicatePercent {
+			// The copy arrives a tick later or more: no duplicate storm within one tick.
+			c.delayed = append(c.delayed, s.Envelope)
+		}
+		if c.chaos && c.rng.IntN(100) < chaosDelayPercent {
+			c.delayed = append(c.delayed, s.Envelope) // latency
+			continue
+		}
+		c.inflight = append(c.inflight, s.Envelope)
 	}
 }
 
-// deliver processes in-flight messages in FIFO order until the queue is empty.
+// deliver processes this tick's messages in FIFO order (sometimes shuffled under chaos)
+// until the queue is empty.
 func (c *C) deliver() {
+	// c.rng, not the global rand: the same seed must replay the same run.
+	if c.chaos && c.rng.IntN(100) < chaosShufflePercent {
+		c.rng.Shuffle(len(c.inflight), func(i, j int) {
+			c.inflight[i], c.inflight[j] = c.inflight[j], c.inflight[i]
+		})
+	}
 	for len(c.inflight) != 0 {
 		env := c.inflight[0]
 		c.inflight = c.inflight[1:]
+		// Checked again on arrival: a delayed message must not cross an Isolate that
+		// happened while it was in flight.
+		if !c.reachable(env) {
+			continue
+		}
 		responses := c.nodes[env.To].Step(&graft.Receive{Envelope: env})
 		c.send(responses)
 	}
