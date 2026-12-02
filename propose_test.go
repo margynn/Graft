@@ -130,7 +130,7 @@ func TestProposeSingleNodeEmitsCommitLast(t *testing.T) {
 	got := n.step(&Propose{Data: []byte("x")})
 
 	res := proposalResult(t, got)
-	want := &Commit{Index: res.Index}
+	want := &Commit{Index: res.Index, Entries: n.persistent.log.entries[:res.Index]}
 	if !reflect.DeepEqual(got[len(got)-1], want) {
 		t.Fatalf("last output = %+v, want %+v", got[len(got)-1], want)
 	}

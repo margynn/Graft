@@ -66,12 +66,13 @@ type PersistEntries struct {
 	Entries []Entry
 }
 
-// Commit reports that the log is committed up to Index; emitted when it advances. The
-// caller applies entries (previous Commit, Index] to its state machine from its persisted
-// log, in order, once every Persist* emitted before this Commit is stable. The caller
-// tracks what it applied (lastApplied, Figure 2).
+// Commit reports that the log is committed up to Index; emitted when it advances.
+// Entries holds the newly committed entries (previous Commit, Index], in order. The caller
+// applies them to its state machine once every Persist* emitted before this Commit is
+// stable, and tracks what it applied (lastApplied, Figure 2). Entries is owned by the caller.
 type Commit struct {
-	Index
+	Index   Index
+	Entries []Entry
 }
 
 // Send delivers a message to a peer.

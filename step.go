@@ -27,7 +27,10 @@ func (n *nodeState) step(in Input) []Output {
 	}
 	// Last: the caller applies after persisting this Step (see Commit).
 	if n.volatile.commitIndex > committed {
-		out = append(out, &Commit{Index: n.volatile.commitIndex})
+		out = append(out, &Commit{
+			Index:   n.volatile.commitIndex,
+			Entries: n.persistent.log.between(committed, n.volatile.commitIndex),
+		})
 	}
 	return out
 }

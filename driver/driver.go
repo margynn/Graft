@@ -10,17 +10,6 @@ import (
 	"github.com/margynn/graft"
 )
 
-/*
-schema simple:
-
-Le driver manipule des goroutines:
-
-
-- 1 goroutine de reception / inbox (recoit les message / decode etc...)
-- 1 goroutine principale qui schedule les tick et handle la reception des messages
-- 1 goroutine par peer / mailbox pour envoyer les messages
-*/
-
 // todo: bad design
 type Storage interface {
 	SaveState(ctx context.Context, state graft.PersistState) error
@@ -50,7 +39,7 @@ type Codec interface {
 }
 
 type StateMachine interface {
-	Apply(ctx context.Context, entry *graft.Entry) (any, error)
+	Apply(ctx context.Context, command []byte) (any, error)
 }
 
 type Driver struct {
@@ -65,7 +54,8 @@ type Driver struct {
 	applied graft.Index
 
 	// Syncing.
-	inbox chan graft.Envelope
+	inbox     chan graft.Envelope
+	mailboxes map[graft.NodeID]chan graft.Envelope
 
 	// Lifecycle: ctx is cancelled on Stop or on a fatal error (its cause).
 	ctx    context.Context
@@ -76,8 +66,12 @@ type Driver struct {
 // todo: passer en option de New
 const (
 	TickInterval = 100 * time.Millisecond
+	SendTimeout  = 3 * TickInterval
 	InboxSize    = 512
+	MailboxSize  = 4
 )
+
+var ErrReceivedStopped = errors.New("Receive stopped")
 
 // New create a driver and start the node immediately.
 // call driver.Close() to release resources.
@@ -110,6 +104,7 @@ func New(
 		machine:   machine,
 		node:      node,
 		inbox:     make(chan graft.Envelope, InboxSize),
+		mailboxes: make(map[graft.NodeID]chan graft.Envelope),
 		applied:   0,
 		ctx:       ctx,
 		cancel:    cancel,
@@ -196,20 +191,38 @@ func (d *Driver) step(ctx context.Context, in graft.Input) error {
 	}
 
 	// Then the effects that depend on durability.
-	// for _, out := range outputs {
-	// 	switch o := out.(type) {
+	for _, out := range outputs {
+		switch o := out.(type) {
+		case *graft.Commit:
+			if err := d.apply(ctx, o.Entries); err != nil {
+				return err
+			}
 
-	// 	case *graft.Commit:
-	// 		// fsm apply
+		case *graft.Send:
+			d.send(o.Envelope) // non-blocking; loss tolerated
 
-	// 	case *graft.Send:
-	// 		_ = d.transport.Send(o.Envelope) // non-blocking; loss tolerated
+			// 	case *graft.ProposalResult:
+			// 		// store the propose find, it and respond
+		}
+	}
 
-	// 	case *graft.ProposalResult:
-	// 		// store the propose find, it and respond
-	// 	}
-	// }
+	return nil
+}
 
+// apply hands committed entries to the state machine, in order. An error is fatal: the
+// entry is replayed after restart. No-ops (empty Data) are skipped.
+func (d *Driver) apply(ctx context.Context, entries []graft.Entry) error {
+	for _, e := range entries {
+		if e.Index <= d.applied {
+			continue // already applied
+		}
+		if len(e.Data) > 0 {
+			if _, err := d.machine.Apply(ctx, e.Data); err != nil {
+				return fmt.Errorf("apply %d: %w", e.Index, err)
+			}
+		}
+		d.applied = e.Index
+	}
 	return nil
 }
 
@@ -217,21 +230,55 @@ func (d *Driver) receive(ctx context.Context) error {
 	for {
 		payload, err := d.transport.Receive(ctx)
 		if ctx.Err() != nil {
-			return nil // normal stop
+			return nil // normal stop.
+		}
+		if errors.Is(err, ErrReceivedStopped) {
+			return err
 		}
 		if err != nil {
-			continue // transient: never fatal (log later)
+			time.Sleep(TickInterval) // prevent busy loop on broken transport.
+			continue                 // transient: never fatal (log later).
 		}
 		env, err := d.codec.Decode(payload)
 		if err != nil {
-			continue // invalid payload: drop
+			continue // invalid payload: drop.
 		}
 		select {
-		case d.inbox <- env: // blocks: backpressure to the transport
+		case d.inbox <- env: // blocks: backpressure to the transport.
 		case <-ctx.Done():
 			return nil
 		}
 	}
+}
+
+func (d *Driver) send(env graft.Envelope) {
+	mailbox := d.mailbox(env.To)
+	select {
+	case mailbox <- env:
+	default: // backpressure: drop the newest once chan is full
+	}
+}
+
+func (d *Driver) mailbox(id graft.NodeID) chan graft.Envelope {
+	if ch, ok := d.mailboxes[id]; ok {
+		return ch
+	}
+	ch := make(chan graft.Envelope, MailboxSize)
+	d.mailboxes[id] = ch
+
+	d.spawn(func(ctx context.Context) error {
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case env := <-ch:
+				sctx, cancel := context.WithTimeout(ctx, SendTimeout)
+				_ = d.transport.Send(sctx, id, d.codec.Encode(env)) // never fatal
+				cancel()
+			}
+		}
+	})
+	return ch
 }
 
 func (d *Driver) Propose(ctx context.Context, data []byte) {

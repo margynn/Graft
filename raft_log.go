@@ -1,5 +1,7 @@
 package graft
 
+import "slices"
+
 // raftLog stores contiguous entries with Raft indices starting at 1.
 // Its zero value is an empty log, with a virtual entry at index 0, term 0.
 type raftLog struct {
@@ -93,6 +95,11 @@ func (l *raftLog) lastIndexOf(term Term) Index {
 // index must be in [1, lastIndex()+1]; lastIndex()+1 yields an empty suffix.
 func (l *raftLog) fromIndex(index Index) []Entry {
 	return l.entries[index-1:]
+}
+
+// between returns a copy of the entries in (lo, hi]. Both must be in [0, lastIndex()].
+func (l *raftLog) between(lo, hi Index) []Entry {
+	return slices.Clone(l.entries[lo:hi])
 }
 
 // entriesFrom returns entries from index on, at most maxBytes of Data,

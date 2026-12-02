@@ -306,7 +306,7 @@ func TestStepFollowerEmitsCommitOnAdvance(t *testing.T) {
 	n := newNodeState(1, []NodeID{2, 3}, 0)
 	m := &AppendEntries{Term: 1, Entries: []Entry{{Index: 1, Term: 1}}, LeaderCommit: 1}
 	got := n.step(recv(2, m))
-	if want := (&Commit{Index: 1}); !reflect.DeepEqual(got[len(got)-1], want) {
+	if want := (&Commit{Index: 1, Entries: m.Entries}); !reflect.DeepEqual(got[len(got)-1], want) {
 		t.Fatalf("last output = %+v, want %+v", got[len(got)-1], want)
 	}
 
