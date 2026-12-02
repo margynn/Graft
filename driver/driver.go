@@ -63,7 +63,7 @@ type Transport interface {
 
 // Codec specifies the encoding of messages between nodes.
 type Codec interface {
-	Encode(env graft.Envelope) []byte
+	Encode(env graft.Envelope) ([]byte, error)
 	Decode(p []byte) (graft.Envelope, error)
 }
 
@@ -78,10 +78,10 @@ type Driver struct {
 	// IO.
 	storage   Storage
 	transport Transport
-	codec     Codec
 	machine   StateMachine
 
 	// Core.
+	opts    options
 	node    *graft.Node
 	applied atomic.Uint64 // last applied index; written only by the applier
 
@@ -96,17 +96,41 @@ type Driver struct {
 	wg     sync.WaitGroup
 }
 
-// Tuning. TODO: make these options of New.
-//
-// Rule: mailboxSize * sendTimeout < graft.ElectionTicks * tickInterval, so a full mailbox
-// to a dead peer drains within an election timeout (4 * 150ms < 10 * 100ms).
-const (
-	tickInterval = 100 * time.Millisecond
-	sendTimeout  = tickInterval * 3 / 2
-	inboxSize    = 512 // inbound messages waiting for the loop
-	mailboxSize  = 4   // outbound messages per peer
-	applySize    = 64  // committed batches waiting for the state machine
-)
+// Option configures Driver.
+type Option func(*options)
+
+type options struct {
+	tickInterval time.Duration
+	sendTimeout  time.Duration
+	inboxSize    int
+	mailboxSize  int
+	applySize    int
+	codec        Codec
+}
+
+func WithTickInterval(tick time.Duration) Option {
+	return func(o *options) { o.tickInterval = tick }
+}
+
+func WithSendTimeout(timeout time.Duration) Option {
+	return func(o *options) { o.sendTimeout = timeout }
+}
+
+func WithInboxSize(s int) Option {
+	return func(o *options) { o.inboxSize = s }
+}
+
+func WithMailboxSize(m int) Option {
+	return func(o *options) { o.mailboxSize = m }
+}
+
+func WithApplySize(a int) Option {
+	return func(o *options) { o.applySize = a }
+}
+
+func WithCodec(c Codec) Option {
+	return func(o *options) { o.codec = c }
+}
 
 // ErrReceiveStopped is returned by Transport.Receive when it will never deliver again.
 // It is fatal: the driver stops. Any other Receive error is retried.
@@ -122,7 +146,7 @@ func New(
 	storage Storage,
 	transport Transport,
 	machine StateMachine,
-	codec Codec,
+	opts ...Option,
 ) (*Driver, error) {
 	state, entries, err := storage.Load(context.Background())
 	if err != nil {
@@ -138,16 +162,28 @@ func New(
 		return nil, fmt.Errorf("node: %w", err)
 	}
 
+	o := options{
+		tickInterval: 100 * time.Millisecond,
+		sendTimeout:  150 * time.Millisecond,
+		inboxSize:    512,
+		mailboxSize:  4,
+		applySize:    64,
+		codec:        &gobCodec{},
+	}
+	for _, opt := range opts {
+		opt(&o)
+	}
+
 	ctx, cancel := context.WithCancelCause(context.Background())
 	d := &Driver{
 		storage:   storage,
 		transport: transport,
-		codec:     codec,
+		opts:      o,
 		machine:   machine,
 		node:      node,
-		inbox:     make(chan graft.Envelope, inboxSize),
+		inbox:     make(chan graft.Envelope, o.inboxSize),
 		mailboxes: make(map[graft.NodeID]chan graft.Envelope),
-		applyc:    make(chan []graft.Entry, applySize),
+		applyc:    make(chan []graft.Entry, o.applySize),
 		ctx:       ctx,
 		cancel:    cancel,
 	}
@@ -185,7 +221,7 @@ func (d *Driver) Err() error {
 }
 
 func (d *Driver) run(ctx context.Context) error {
-	ticker := time.NewTicker(tickInterval)
+	ticker := time.NewTicker(d.opts.tickInterval)
 	defer ticker.Stop()
 
 	for {
@@ -305,13 +341,13 @@ func (d *Driver) receive(ctx context.Context) error {
 		if err != nil {
 			// prevent busy loop on broken transport.
 			select {
-			case <-time.After(tickInterval):
+			case <-time.After(d.opts.tickInterval):
 			case <-ctx.Done():
 				return nil
 			}
 			continue // transient: never fatal (log later).
 		}
-		env, err := d.codec.Decode(payload)
+		env, err := d.opts.codec.Decode(payload)
 		if err != nil {
 			continue // invalid payload: drop.
 		}
@@ -335,7 +371,7 @@ func (d *Driver) mailbox(id graft.NodeID) chan graft.Envelope {
 	if ch, ok := d.mailboxes[id]; ok {
 		return ch
 	}
-	ch := make(chan graft.Envelope, mailboxSize)
+	ch := make(chan graft.Envelope, d.opts.mailboxSize)
 	d.mailboxes[id] = ch
 
 	d.spawn(func(ctx context.Context) error {
@@ -344,8 +380,12 @@ func (d *Driver) mailbox(id graft.NodeID) chan graft.Envelope {
 			case <-ctx.Done():
 				return nil
 			case env := <-ch:
-				sctx, cancel := context.WithTimeout(ctx, sendTimeout)
-				_ = d.transport.Send(sctx, id, d.codec.Encode(env)) // never fatal
+				enc, err := d.opts.codec.Encode(env)
+				if err != nil {
+					continue // never fatal
+				}
+				sctx, cancel := context.WithTimeout(ctx, d.opts.sendTimeout)
+				_ = d.transport.Send(sctx, id, enc)
 				cancel()
 			}
 		}
