@@ -18,7 +18,7 @@ import (
 //
 // Goroutines:
 //   - run: the only owner of the Node. Steps ticks and inbound messages, then performs
-//     the outputs: persist all, sync once, then send and commit.
+//     the outputs: persist first (one Put), then send and commit.
 //   - receive: reads the transport, decodes, feeds the inbox.
 //   - applier: applies committed entries to the state machine, in commit order.
 //   - one sender per peer: drains its mailbox into the transport, with a timeout.
@@ -30,34 +30,36 @@ import (
 //     and resends every tick; a slow peer never slows the loop or other peers.
 //   - commits: never dropped. The loop blocks only when the state machine is far behind.
 //
-// Batching: one Step yields one durable write (a single Sync, skipped when nothing was
+// Storage: the Node's memory is the source of truth; storage is a write-only journal,
+// read back only by New. Each persisting Step writes one immutable segment (seg/<n>);
+// meta marks the first live one. Restart replays live segments in order; compaction
+// moves meta forward and deletes what it no longer reaches.
+//
+// Restart: the state machine keeps its durable state; applied resumes at LastApplied,
+// which also seeds the commit index (applied implies committed).
+//
+// Batching: one Step yields at most one durable write (one Put, none when nothing was
 // persisted) and one batch of committed entries for the applier.
 //
 // Errors: storage and state machine errors are fatal (they stop every goroutine, Stop
 // returns the cause). Transport and codec errors never are: the message is dropped.
 
-// Storage persists the node's term, vote and log.
+// Storage is a durable key -> blob store. The driver owns every key and byte; the
+// implementer only stores them.
+//
+// One rule: Put is atomic and durable. When it returns nil, a later Get (even after a
+// crash) sees the new value; if it fails or crashes, Get sees the old value or the new
+// one, never a mix.
 type Storage interface {
-	SaveState(ctx context.Context, state graft.Persist) error
-	Sync(ctx context.Context) error
-	Load(ctx context.Context) (graft.Persist, error)
-}
+	// Put replaces key's value.
+	Put(ctx context.Context, key string, value []byte) error
 
-// // Storage is a durable key -> blob store. The driver owns every key and byte; the
-// // implementer only stores them.
-// //
-// // One rule: Put is atomic and durable. When it returns nil, a later Get (even after a
-// // crash) sees the new value; if it fails or crashes, Get sees the old value or the new
-// // one, never a mix.
-// type Storage interface {
-// 	// Put replaces key's value.
-// 	Put(ctx context.Context, key string, value []byte) error
-// 	// Get returns key's value, or nil and no error if key is absent.
-// 	Get(ctx context.Context, key string) ([]byte, error)
-// 	// Delete removes key. Deleting an absent key is not an error. Need not be durable:
-// 	// the driver only deletes unreachable keys.
-// 	Delete(ctx context.Context, key string) error
-// }
+	// Get returns key's value, or nil and no error if key is absent.
+	Get(ctx context.Context, key string) ([]byte, error)
+
+	// List returns every key starting with prefix, in any order.
+	List(ctx context.Context, prefix string) ([]string, error)
+}
 
 // Transport moves opaque bytes between nodes.
 type Transport interface {
@@ -74,8 +76,11 @@ type Codec interface {
 	Decode(p []byte) (graft.Envelope, error)
 }
 
-// StateMachine applies committed commands, in log order, on every node. Apply must be
-// deterministic and atomic; an error is fatal (the command is replayed after restart).
+// StateMachine applies committed commands, in log order, on every node.
+//
+// Apply must be deterministic and persist index atomically with its effects. Business
+// failures (key not found, CAS mismatch) belong in the result; a returned error is fatal
+// and stops the node (the command is replayed after restart).
 type StateMachine interface {
 	// LastApplied returns the last index whose effects are durable, persisted atomically
 	// with the state; 0 for an in-memory machine. It may lag (no-ops never reach Apply,
@@ -89,9 +94,9 @@ type StateMachine interface {
 // Driver runs a graft.Node: it performs storage, transport and state machine I/O.
 type Driver struct {
 	// IO.
-	storage   Storage
 	transport Transport
 	machine   StateMachine
+	journal   *journal
 
 	// Core.
 	opts    options
@@ -118,7 +123,6 @@ type options struct {
 	inboxSize    int
 	mailboxSize  int
 	applySize    int
-	codec        Codec
 }
 
 func WithTickInterval(tick time.Duration) Option {
@@ -141,10 +145,6 @@ func WithApplySize(a int) Option {
 	return func(o *options) { o.applySize = a }
 }
 
-func WithCodec(c Codec) Option {
-	return func(o *options) { o.codec = c }
-}
-
 // ErrReceiveStopped is returned by Transport.Receive when it will never deliver again.
 // It is fatal: the driver stops. Any other Receive error is retried.
 var ErrReceiveStopped = errors.New("transport: receive stopped")
@@ -158,7 +158,8 @@ func New(
 	opts ...Option,
 ) (*Driver, error) {
 	ctx := context.Background()
-	state, err := storage.Load(ctx)
+	journal := newJournal(storage)
+	state, err := journal.open(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("storage load: %w", err)
 	}
@@ -184,7 +185,6 @@ func New(
 		inboxSize:    512,
 		mailboxSize:  4,
 		applySize:    64,
-		codec:        &gobCodec{},
 	}
 	for _, opt := range opts {
 		opt(&o)
@@ -192,7 +192,7 @@ func New(
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	d := &Driver{
-		storage:   storage,
+		journal:   journal,
 		transport: transport,
 		opts:      o,
 		machine:   machine,
@@ -264,8 +264,9 @@ func (d *Driver) step(ctx context.Context, in graft.Input) error {
 	for _, out := range outputs {
 		switch o := out.(type) {
 		case *graft.Persist:
-			//  implement persist
-			continue
+			if err := d.journal.write(ctx, *o); err != nil {
+				return err // always fatal
+			}
 
 		case *graft.Commit:
 			d.commit(ctx, o.Entries)
@@ -347,7 +348,7 @@ func (d *Driver) receive(ctx context.Context) error {
 			}
 			continue // transient: never fatal (log later).
 		}
-		env, err := d.opts.codec.Decode(payload)
+		env, err := decodeEnvelope(payload)
 		if err != nil {
 			continue // invalid payload: drop.
 		}
@@ -380,7 +381,7 @@ func (d *Driver) mailbox(id graft.NodeID) chan graft.Envelope {
 			case <-ctx.Done():
 				return nil
 			case env := <-ch:
-				enc, err := d.opts.codec.Encode(env)
+				enc, err := encodeEnvelope(env)
 				if err != nil {
 					continue // never fatal
 				}
