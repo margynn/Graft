@@ -5,12 +5,41 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/margynn/graft"
 )
 
-// todo: bad design
+// Design.
+//
+// The core (graft.Node) is pure and synchronous; the driver performs its I/O. One rule
+// drives everything: the loop never waits on the network, only on its own durable I/O.
+//
+// Goroutines:
+//   - run: the only owner of the Node. Steps ticks and inbound messages, then performs
+//     the outputs: persist all, sync once, then send and commit.
+//   - receive: reads the transport, decodes, feeds the inbox.
+//   - applier: applies committed entries to the state machine, in commit order.
+//   - one sender per peer: drains its mailbox into the transport, with a timeout.
+//
+// Backpressure, per boundary:
+//   - ticks: a late tick is dropped by time.Ticker; logical time slows down.
+//   - inbound: receive blocks on a full inbox, pushing back on the transport. Nothing lost.
+//   - outbound: a full mailbox drops the newest message. Raft tolerates loss and reordering,
+//     and resends every tick; a slow peer never slows the loop or other peers.
+//   - commits: never dropped. The loop blocks only when the state machine is far behind.
+//
+// Batching: one Step yields one durable write (a single Sync, skipped when nothing was
+// persisted) and one batch of committed entries for the applier.
+//
+// Errors: storage and state machine errors are fatal (they stop every goroutine, Stop
+// returns the cause). Transport and codec errors never are: the message is dropped.
+
+// Storage persists the node's term, vote and log.
+//
+// TODO(storage): redesign. Truncation and durability are left to the implementer; move
+// them into the driver behind an append-only record log (Append, Sync, Replay).
 type Storage interface {
 	SaveState(ctx context.Context, state graft.PersistState) error
 	SaveEntries(ctx context.Context, entries []graft.Entry) error
@@ -32,16 +61,19 @@ type Transport interface {
 	Receive(ctx context.Context) ([]byte, error)
 }
 
-// Codec specify the encoding of messages between nodes
+// Codec specifies the encoding of messages between nodes.
 type Codec interface {
 	Encode(env graft.Envelope) []byte
 	Decode(p []byte) (graft.Envelope, error)
 }
 
+// StateMachine applies committed commands, in log order, on every node. Apply must be
+// deterministic; an error is fatal (the command is replayed after restart).
 type StateMachine interface {
 	Apply(ctx context.Context, command []byte) (any, error)
 }
 
+// Driver runs a graft.Node: it performs storage, transport and state machine I/O.
 type Driver struct {
 	// IO.
 	storage   Storage
@@ -51,11 +83,12 @@ type Driver struct {
 
 	// Core.
 	node    *graft.Node
-	applied graft.Index
+	applied atomic.Uint64 // last applied index; written only by the applier
 
 	// Syncing.
 	inbox     chan graft.Envelope
 	mailboxes map[graft.NodeID]chan graft.Envelope
+	applyc    chan []graft.Entry
 
 	// Lifecycle: ctx is cancelled on Stop or on a fatal error (its cause).
 	ctx    context.Context
@@ -63,18 +96,27 @@ type Driver struct {
 	wg     sync.WaitGroup
 }
 
-// todo: passer en option de New
+// Tuning. TODO: make these options of New.
+//
+// Rule: mailboxSize * sendTimeout < graft.ElectionTicks * tickInterval, so a full mailbox
+// to a dead peer drains within an election timeout (4 * 150ms < 10 * 100ms).
 const (
-	TickInterval = 100 * time.Millisecond
-	SendTimeout  = 3 * TickInterval
-	InboxSize    = 512
-	MailboxSize  = 4
+	tickInterval = 100 * time.Millisecond
+	sendTimeout  = tickInterval * 3 / 2
+	inboxSize    = 512 // inbound messages waiting for the loop
+	mailboxSize  = 4   // outbound messages per peer
+	applySize    = 64  // committed batches waiting for the state machine
 )
 
-var ErrReceivedStopped = errors.New("Receive stopped")
+// ErrReceiveStopped is returned by Transport.Receive when it will never deliver again.
+// It is fatal: the driver stops. Any other Receive error is retried.
+var ErrReceiveStopped = errors.New("transport: receive stopped")
 
-// New create a driver and start the node immediately.
-// call driver.Close() to release resources.
+// New restores the node from storage and starts it. Call Stop to release resources.
+//
+// TODO(restore): restore the state machine on restart. Applied restarts at 0 and the state
+// machine is rebuilt only once the node learns the commit index from a leader; it is empty
+// until then.
 func New(
 	id graft.NodeID,
 	storage Storage,
@@ -103,15 +145,16 @@ func New(
 		codec:     codec,
 		machine:   machine,
 		node:      node,
-		inbox:     make(chan graft.Envelope, InboxSize),
+		inbox:     make(chan graft.Envelope, inboxSize),
 		mailboxes: make(map[graft.NodeID]chan graft.Envelope),
-		applied:   0,
+		applyc:    make(chan []graft.Entry, applySize),
 		ctx:       ctx,
 		cancel:    cancel,
 	}
 
 	d.spawn(d.run)
 	d.spawn(d.receive)
+	d.spawn(d.applier)
 	return d, nil
 }
 
@@ -142,13 +185,12 @@ func (d *Driver) Err() error {
 }
 
 func (d *Driver) run(ctx context.Context) error {
-	ticker := time.NewTicker(TickInterval)
+	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
 
 	for {
 		var err error
 		select {
-
 		case <-ticker.C:
 			err = d.step(ctx, &graft.Tick{})
 		case env := <-d.inbox:
@@ -194,9 +236,7 @@ func (d *Driver) step(ctx context.Context, in graft.Input) error {
 	for _, out := range outputs {
 		switch o := out.(type) {
 		case *graft.Commit:
-			if err := d.apply(ctx, o.Entries); err != nil {
-				return err
-			}
+			d.commit(ctx, o.Entries)
 
 		case *graft.Send:
 			d.send(o.Envelope) // non-blocking; loss tolerated
@@ -209,11 +249,38 @@ func (d *Driver) step(ctx context.Context, in graft.Input) error {
 	return nil
 }
 
+// commit queues a committed batch for the applier. Blocks only when the state machine is
+// far behind: a commit is never dropped. Gives up on stop (replayed after restart).
+func (d *Driver) commit(ctx context.Context, entries []graft.Entry) {
+	select {
+	case d.applyc <- entries:
+	case <-ctx.Done():
+	}
+}
+
+// Applied returns the index of the last entry applied to the state machine.
+func (d *Driver) Applied() graft.Index { return graft.Index(d.applied.Load()) }
+
+// applier applies committed batches off the loop, so a slow state machine does not
+// delay ticks. Single goroutine: batches are applied in commit order.
+func (d *Driver) applier(ctx context.Context) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case entries := <-d.applyc:
+			if err := d.apply(ctx, entries); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 // apply hands committed entries to the state machine, in order. An error is fatal: the
 // entry is replayed after restart. No-ops (empty Data) are skipped.
 func (d *Driver) apply(ctx context.Context, entries []graft.Entry) error {
 	for _, e := range entries {
-		if e.Index <= d.applied {
+		if e.Index <= d.Applied() {
 			continue // already applied
 		}
 		if len(e.Data) > 0 {
@@ -221,7 +288,7 @@ func (d *Driver) apply(ctx context.Context, entries []graft.Entry) error {
 				return fmt.Errorf("apply %d: %w", e.Index, err)
 			}
 		}
-		d.applied = e.Index
+		d.applied.Store(uint64(e.Index))
 	}
 	return nil
 }
@@ -232,12 +299,17 @@ func (d *Driver) receive(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil // normal stop.
 		}
-		if errors.Is(err, ErrReceivedStopped) {
+		if errors.Is(err, ErrReceiveStopped) {
 			return err
 		}
 		if err != nil {
-			time.Sleep(TickInterval) // prevent busy loop on broken transport.
-			continue                 // transient: never fatal (log later).
+			// prevent busy loop on broken transport.
+			select {
+			case <-time.After(tickInterval):
+			case <-ctx.Done():
+				return nil
+			}
+			continue // transient: never fatal (log later).
 		}
 		env, err := d.codec.Decode(payload)
 		if err != nil {
@@ -263,7 +335,7 @@ func (d *Driver) mailbox(id graft.NodeID) chan graft.Envelope {
 	if ch, ok := d.mailboxes[id]; ok {
 		return ch
 	}
-	ch := make(chan graft.Envelope, MailboxSize)
+	ch := make(chan graft.Envelope, mailboxSize)
 	d.mailboxes[id] = ch
 
 	d.spawn(func(ctx context.Context) error {
@@ -272,7 +344,7 @@ func (d *Driver) mailbox(id graft.NodeID) chan graft.Envelope {
 			case <-ctx.Done():
 				return nil
 			case env := <-ch:
-				sctx, cancel := context.WithTimeout(ctx, SendTimeout)
+				sctx, cancel := context.WithTimeout(ctx, sendTimeout)
 				_ = d.transport.Send(sctx, id, d.codec.Encode(env)) // never fatal
 				cancel()
 			}
@@ -281,6 +353,11 @@ func (d *Driver) mailbox(id graft.NodeID) chan graft.Envelope {
 	return ch
 }
 
+// Propose submits a command to the cluster.
+//
+// TODO(propose): send through the loop, register a waiter on the result's (Index, Term),
+// resolve it from the applier with the state machine result, fail it if the entry is
+// overwritten or leadership is lost.
 func (d *Driver) Propose(ctx context.Context, data []byte) {
 	//
 }
