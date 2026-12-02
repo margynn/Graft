@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"slices"
 	"strconv"
 	"strings"
@@ -141,34 +140,12 @@ func encodeSegment(p graft.Persist) []byte {
 	//
 	// CRC32C covers all preceding bytes.
 
-	b := []byte{segmentV1}
+	b := []byte{}
+	b = binary.AppendUvarint(b, segmentV1)
 	b = binary.AppendUvarint(b, uint64(p.Term))
 	b = binary.AppendUvarint(b, uint64(p.VotedFor))
-	b = binary.AppendUvarint(b, uint64(len(p.Entries)))
-	for _, e := range p.Entries {
-		b = binary.AppendUvarint(b, uint64(e.Index))
-		b = binary.AppendUvarint(b, uint64(e.Term))
-		b = binary.AppendUvarint(b, uint64(len(e.Data)))
-		b = append(b, e.Data...)
-	}
-	return appendChecksum(b)
-}
-
-var castagnoli = crc32.MakeTable(crc32.Castagnoli)
-
-func appendChecksum(buf []byte) []byte {
-	checksum := crc32.Checksum(buf, castagnoli)
-	return binary.LittleEndian.AppendUint32(buf, checksum)
-}
-
-func verifyChecksum(buf []byte) bool {
-	if len(buf) < 4 { // 32bits
-		return false
-	}
-	payload := buf[:len(buf)-4]
-	expected := binary.LittleEndian.Uint32(buf[len(buf)-4:])
-	actual := crc32.Checksum(payload, castagnoli)
-	return actual == expected
+	b = append(b, encodeEntries(p.Entries)...)
+	return appendIntegrityChecksum(b)
 }
 
 func decodeSegment(b []byte) (_ graft.Persist, err error) {
@@ -178,47 +155,19 @@ func decodeSegment(b []byte) (_ graft.Persist, err error) {
 		}
 	}()
 
-	if !verifyChecksum(b) {
+	b, ok := verifyIntegrityChecksum(b)
+	if !ok {
 		return graft.Persist{}, errors.New("failed checksum")
 	}
 
-	b = b[:len(b)-4]
-
-	version := b[0]
-	b = b[1:]
+	version := uvarint(&b)
 	if version != segmentV1 {
 		return graft.Persist{}, errors.New("version mismatch")
 	}
 
 	term := uvarint(&b)
 	votedFor := uvarint(&b)
-	n := uvarint(&b)
-
-	// One entry is at least 3 octets - prevent huge allocations
-	// on malformed count
-	if n > uint64(len(b))/3 {
-		return graft.Persist{}, errors.New("invalid entry count")
-	}
-
-	entries := make([]graft.Entry, n)
-	for k := range entries {
-		index := uvarint(&b)
-		entryTerm := uvarint(&b)
-		dn := uvarint(&b)
-
-		if dn > uint64(len(b)) {
-			return graft.Persist{}, errors.New("invalid entry data length")
-		}
-
-		data := b[:dn]
-		b = b[dn:]
-
-		entries[k] = graft.Entry{
-			Index: graft.Index(index),
-			Term:  graft.Term(entryTerm),
-			Data:  data,
-		}
-	}
+	entries := decodeEntries(&b)
 
 	if len(b) != 0 {
 		return graft.Persist{}, errors.New("trailing bytes")
@@ -229,15 +178,4 @@ func decodeSegment(b []byte) (_ graft.Persist, err error) {
 		VotedFor: graft.NodeID(votedFor),
 		Entries:  entries,
 	}, nil
-}
-
-// uvarint decodes a uint64 from the buffer and advances it past the consumed bytes.
-// It panics if the buffer contains an invalid or incomplete varint.
-func uvarint(b *[]byte) uint64 {
-	d, n := binary.Uvarint(*b)
-	if n <= 0 {
-		panic("invalid")
-	}
-	*b = (*b)[n:]
-	return d
 }

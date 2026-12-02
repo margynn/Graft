@@ -70,12 +70,6 @@ type Transport interface {
 	Receive(ctx context.Context) ([]byte, error)
 }
 
-// Codec specifies the encoding of messages between nodes.
-type Codec interface {
-	Encode(env graft.Envelope) ([]byte, error)
-	Decode(p []byte) (graft.Envelope, error)
-}
-
 // StateMachine applies committed commands, in log order, on every node.
 //
 // Apply must be deterministic and persist index atomically with its effects. Business
@@ -381,12 +375,8 @@ func (d *Driver) mailbox(id graft.NodeID) chan graft.Envelope {
 			case <-ctx.Done():
 				return nil
 			case env := <-ch:
-				enc, err := encodeEnvelope(env)
-				if err != nil {
-					continue // never fatal
-				}
 				sctx, cancel := context.WithTimeout(ctx, d.opts.sendTimeout)
-				_ = d.transport.Send(sctx, id, enc)
+				_ = d.transport.Send(sctx, id, encodeEnvelope(env))
 				cancel()
 			}
 		}

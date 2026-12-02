@@ -1,15 +1,305 @@
 package driver
 
 import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"hash/crc32"
+
 	"github.com/margynn/graft"
 )
 
-func encodeEnvelope(env graft.Envelope) ([]byte, error) {
-	//
-	return nil, nil
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
+
+func appendIntegrityChecksum(buf []byte) []byte {
+	checksum := crc32.Checksum(buf, castagnoli)
+	return binary.LittleEndian.AppendUint32(buf, checksum)
 }
 
-func decodeEnvelope(data []byte) (graft.Envelope, error) {
+func verifyIntegrityChecksum(buf []byte) ([]byte, bool) {
+	if len(buf) < 4 { // 32bits
+		return nil, false
+	}
+	payload := buf[:len(buf)-4]
+	expected := binary.LittleEndian.Uint32(buf[len(buf)-4:])
+	actual := crc32.Checksum(payload, castagnoli)
+	return buf[:len(buf)-4], actual == expected
+}
+
+// uvarint decodes a uint64 from the buffer and advances it past the consumed bytes.
+// It panics if the buffer contains an invalid or incomplete varint.
+func uvarint(b *[]byte) uint64 {
+	d, n := binary.Uvarint(*b)
+	if n <= 0 {
+		panic("invalid")
+	}
+	*b = (*b)[n:]
+	return d
+}
+
+func boolean(b *[]byte) bool {
+	v := (*b)[0]
+	*b = (*b)[1:]
+	switch v {
+	case 0:
+		return false
+	case 1:
+		return true
+	default:
+		panic("invalid boolean")
+	}
+}
+
+func boolToUint(v bool) uint64 {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+func encodeEntries(entries []graft.Entry) []byte {
+	// Wire format:
 	//
-	return graft.Envelope{}, nil
+	//	 entries = count:uvarint
+	//           | entry[count]
+	//
+	//   entry   = index:uvarint
+	//           | term:uvarint
+	//           | len:uvarint
+	//           | data:[len]
+	b := make([]byte, 0, len(entries)*32)
+	b = binary.AppendUvarint(b, uint64(len(entries)))
+	for _, e := range entries {
+		b = binary.AppendUvarint(b, uint64(e.Index))
+		b = binary.AppendUvarint(b, uint64(e.Term))
+		b = binary.AppendUvarint(b, uint64(len(e.Data)))
+		b = append(b, e.Data...)
+	}
+	return b
+}
+
+func decodeEntries(b *[]byte) []graft.Entry {
+	n := uvarint(b)
+	if n > uint64(len(*b))/3 { // prevent large allocations
+		panic("invalid entry count")
+	}
+	entries := make([]graft.Entry, 0, n)
+	for range n {
+		index := uvarint(b)
+		entryTerm := uvarint(b)
+		dn := uvarint(b)
+		if dn > uint64(len(*b)) {
+			panic("invalid entry data length")
+		}
+		data := (*b)[:dn]
+		*b = (*b)[dn:]
+		entries = append(entries,
+			graft.Entry{
+				Index: graft.Index(index),
+				Term:  graft.Term(entryTerm),
+				Data:  data,
+			},
+		)
+	}
+	return entries
+}
+
+const envelopeV1 = 1
+
+func encodeEnvelope(env graft.Envelope) []byte {
+	// Wire format:
+	//
+	//   envelope = version:u8
+	//           | type:u8 (MessageType)
+	//           | from:uvarint
+	//           | to:uvarint
+	//           | body
+	//           | crc32c:u32le
+	//
+	//   bool = u8 (0 = false, 1 = true)
+	//
+	//   body by message type (fields in declaration order):
+	//
+	//     RequestVote / PreVote
+	//       term:uvarint
+	//       lastLogIndex:uvarint
+	//       lastLogTerm:uvarint
+	//
+	//     RequestVoteResponse / PreVoteResponse
+	//       term:uvarint
+	//       voteGranted:bool
+	//
+	//     AppendEntries
+	//       term:uvarint
+	//       prevLogIndex:uvarint
+	//       prevLogTerm:uvarint
+	//       leaderCommit:uvarint
+	//       [entry]
+	//
+	//     AppendEntriesResponse
+	//       term:uvarint
+	//       success:bool
+	//       matchIndex:uvarint
+	//       conflictTerm:uvarint
+	//       conflictIndex:uvarint
+	//
+	//     TimeoutNow
+	//       term:uvarint
+	//
+	// CRC32C covers all preceding bytes.
+
+	b := []byte{}
+	b = binary.AppendUvarint(b, envelopeV1)
+	b = binary.AppendUvarint(b, uint64(env.Message.Type()))
+	b = binary.AppendUvarint(b, uint64(env.From))
+	b = binary.AppendUvarint(b, uint64(env.To))
+
+	switch m := env.Message.(type) {
+	case *graft.RequestVote:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = binary.AppendUvarint(b, uint64(m.LastLogIndex))
+		b = binary.AppendUvarint(b, uint64(m.LastLogTerm))
+
+	case *graft.RequestVoteResponse:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = binary.AppendUvarint(b, boolToUint(m.VoteGranted))
+
+	case *graft.PreVote:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = binary.AppendUvarint(b, uint64(m.LastLogIndex))
+		b = binary.AppendUvarint(b, uint64(m.LastLogTerm))
+
+	case *graft.PreVoteResponse:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = binary.AppendUvarint(b, boolToUint(m.VoteGranted))
+
+	case *graft.AppendEntries:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = binary.AppendUvarint(b, uint64(m.PrevLogIndex))
+		b = binary.AppendUvarint(b, uint64(m.PrevLogTerm))
+		b = binary.AppendUvarint(b, uint64(m.LeaderCommit))
+		b = append(b, encodeEntries(m.Entries)...)
+
+	case *graft.AppendEntriesResponse:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = binary.AppendUvarint(b, boolToUint(m.Success))
+		b = binary.AppendUvarint(b, uint64(m.MatchIndex))
+		b = binary.AppendUvarint(b, uint64(m.ConflictTerm))
+		b = binary.AppendUvarint(b, uint64(m.ConflictIndex))
+
+	case *graft.TimeoutNow:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+	}
+
+	return appendIntegrityChecksum(b)
+}
+
+func decodeEnvelope(b []byte) (_ graft.Envelope, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("decode envelope: %v", r)
+		}
+	}()
+
+	b, ok := verifyIntegrityChecksum(b)
+	if !ok {
+		return graft.Envelope{}, errors.New("failed checksum")
+	}
+
+	version := uvarint(&b)
+	if version != envelopeV1 {
+		return graft.Envelope{}, errors.New("version mismatch")
+	}
+
+	msgType := uvarint(&b)
+	from := uvarint(&b)
+	to := uvarint(&b)
+
+	var message graft.Message
+
+	switch graft.MessageType(msgType) { //nolint:gosec // known messages types
+	case graft.MsgInvalid:
+		// nothing to decode
+
+	case graft.MsgRequestVote:
+		term := uvarint(&b)
+		lastLogIndex := uvarint(&b)
+		lastLogTerm := uvarint(&b)
+		message = &graft.RequestVote{
+			Term:         graft.Term(term),
+			LastLogIndex: graft.Index(lastLogIndex),
+			LastLogTerm:  graft.Term(lastLogTerm),
+		}
+
+	case graft.MsgRequestVoteResponse:
+		term := uvarint(&b)
+		voteGranted := boolean(&b)
+		message = &graft.RequestVoteResponse{
+			Term:        graft.Term(term),
+			VoteGranted: voteGranted,
+		}
+
+	case graft.MsgPreVote:
+		term := uvarint(&b)
+		lastLogIndex := uvarint(&b)
+		lastLogTerm := uvarint(&b)
+		message = &graft.PreVote{
+			Term:         graft.Term(term),
+			LastLogIndex: graft.Index(lastLogIndex),
+			LastLogTerm:  graft.Term(lastLogTerm),
+		}
+
+	case graft.MsgPreVoteResponse:
+		term := uvarint(&b)
+		voteGranted := boolean(&b)
+		message = &graft.PreVoteResponse{
+			Term:        graft.Term(term),
+			VoteGranted: voteGranted,
+		}
+
+	case graft.MsgAppendEntries:
+		term := uvarint(&b)
+		prevLogIndex := uvarint(&b)
+		prevLogTerm := uvarint(&b)
+		leaderCommit := uvarint(&b)
+		entries := decodeEntries(&b)
+		message = &graft.AppendEntries{
+			Term:         graft.Term(term),
+			PrevLogIndex: graft.Index(prevLogIndex),
+			PrevLogTerm:  graft.Term(prevLogTerm),
+			LeaderCommit: graft.Index(leaderCommit),
+			Entries:      entries,
+		}
+
+	case graft.MsgAppendEntriesResponse:
+		term := uvarint(&b)
+		success := boolean(&b)
+		matchIndex := uvarint(&b)
+		conflictTerm := uvarint(&b)
+		conflictIndex := uvarint(&b)
+		message = &graft.AppendEntriesResponse{
+			Term:          graft.Term(term),
+			Success:       success,
+			MatchIndex:    graft.Index(matchIndex),
+			ConflictTerm:  graft.Term(conflictTerm),
+			ConflictIndex: graft.Index(conflictIndex),
+		}
+
+	case graft.MsgTimeoutNow:
+		term := uvarint(&b)
+		message = &graft.TimeoutNow{Term: graft.Term(term)}
+
+	default:
+		panic("unknown message type")
+	}
+
+	if len(b) != 0 {
+		return graft.Envelope{}, errors.New("trailing bytes")
+	}
+
+	return graft.Envelope{
+		Message: message,
+		From:    graft.NodeID(from),
+		To:      graft.NodeID(to),
+	}, nil
 }

@@ -69,15 +69,19 @@ func TestDecodeSegmentInvalid(t *testing.T) {
 	}{
 		"nil":                   {b: nil},
 		"shorter than checksum": {b: []byte{1, 2, 3}},
-		"checksum only":         {b: appendChecksum(nil)},
+		"checksum only":         {b: appendIntegrityChecksum(nil)},
 		"truncated":             {b: valid[:len(valid)-1]},
 		"corrupted byte":        {b: flipped},
-		"unknown version":       {b: appendChecksum([]byte{segmentV1 + 1, 0, 0, 0})},
-		"truncated varint":      {b: appendChecksum([]byte{segmentV1, 0x80})},
-		"missing fields":        {b: appendChecksum([]byte{segmentV1, 1})},
-		"count beyond buffer":   {b: appendChecksum(uvarints(segmentV1, 0, 0, 1<<40))},
-		"data beyond buffer":    {b: appendChecksum(uvarints(segmentV1, 0, 0, 1, 1, 1, 100))},
-		"trailing bytes":        {b: appendChecksum(append(uvarints(segmentV1, 0, 0, 0), 0))},
+		"unknown version":       {b: appendIntegrityChecksum([]byte{segmentV1 + 1, 0, 0, 0})},
+		"truncated varint":      {b: appendIntegrityChecksum([]byte{segmentV1, 0x80})},
+		"missing fields":        {b: appendIntegrityChecksum([]byte{segmentV1, 1})},
+		"count beyond buffer":   {b: appendIntegrityChecksum(uvarints(segmentV1, 0, 0, 1<<40))},
+		"data beyond buffer": {
+			b: appendIntegrityChecksum(uvarints(segmentV1, 0, 0, 1, 1, 1, 100)),
+		},
+		"trailing bytes": {
+			b: appendIntegrityChecksum(append(uvarints(segmentV1, 0, 0, 0), 0)),
+		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
