@@ -200,7 +200,8 @@ func TestSingleNodeCommitsNoOp(t *testing.T) {
 	if !reflect.DeepEqual(n.persistent.log.entries, []Entry{noop}) {
 		t.Fatalf("log = %+v, want %+v", n.persistent.log.entries, []Entry{noop})
 	}
-	if want := (&Commit{Index: 1, Entries: []Entry{noop}}); !reflect.DeepEqual(out[len(out)-1], want) {
+	commit := &Commit{Index: 1, Entries: []Entry{noop}}
+	if want := commit; !reflect.DeepEqual(out[len(out)-1], want) {
 		t.Fatalf("last output = %+v, want %+v", out[len(out)-1], want)
 	}
 }
@@ -225,7 +226,8 @@ func TestNoOpCommitsEarlierTermEntry(t *testing.T) {
 
 	// Peer 2 acknowledges the no-op: both entries commit.
 	out := n.step(recv(2, &AppendEntriesResponse{Term: 2, Success: true, MatchIndex: 2}))
-	if want := (&Commit{Index: 2, Entries: n.persistent.log.entries[:2]}); !reflect.DeepEqual(out[len(out)-1], want) {
+	commit := &Commit{Index: 2, Entries: n.persistent.log.entries[:2]}
+	if want := commit; !reflect.DeepEqual(out[len(out)-1], want) {
 		t.Fatalf("last output = %+v, want %+v", out, want)
 	}
 }

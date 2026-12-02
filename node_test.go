@@ -142,3 +142,44 @@ func TestNewNodeInvalidEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestNewNodeCommitIndex(t *testing.T) {
+	t.Parallel()
+
+	entries := []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 1}}
+	tests := []struct {
+		name    string
+		entries []Entry
+		commit  Index
+		wantErr bool
+	}{
+		{name: "default", entries: entries, commit: 0},
+		{name: "within log", entries: entries, commit: 1},
+		{name: "last entry", entries: entries, commit: 2},
+		{name: "beyond log", entries: entries, commit: 3, wantErr: true},
+		{name: "empty log", entries: nil, commit: 1, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			n, err := NewNode(1, nil,
+				WithHardState(PersistState{Term: 1}),
+				WithEntries(tt.entries),
+				WithCommitIndex(tt.commit),
+			)
+			if tt.wantErr {
+				if !errors.Is(err, ErrInvalidEntries) {
+					t.Fatalf("err=%v, want %v", err, ErrInvalidEntries)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := n.s.volatile.commitIndex; got != tt.commit {
+				t.Fatalf("commitIndex=%d, want %d", got, tt.commit)
+			}
+		})
+	}
+}

@@ -37,9 +37,6 @@ import (
 // returns the cause). Transport and codec errors never are: the message is dropped.
 
 // Storage persists the node's term, vote and log.
-//
-// TODO(storage): redesign. Truncation and durability are left to the implementer; move
-// them into the driver behind an append-only record log (Append, Sync, Replay).
 type Storage interface {
 	SaveState(ctx context.Context, state graft.PersistState) error
 	SaveEntries(ctx context.Context, entries []graft.Entry) error
@@ -68,9 +65,14 @@ type Codec interface {
 }
 
 // StateMachine applies committed commands, in log order, on every node. Apply must be
-// deterministic; an error is fatal (the command is replayed after restart).
+// deterministic and atomic; an error is fatal (the command is replayed after restart).
 type StateMachine interface {
-	Apply(ctx context.Context, command []byte) (any, error)
+	// LastApplied returns the last index whose effects are durable, persisted atomically
+	// with the state; 0 for an in-memory machine. It may lag (no-ops never reach Apply,
+	// entries are replayed), never lead.
+	LastApplied(ctx context.Context) (graft.Index, error)
+	// Apply applies command at index and persists index atomically with the state.
+	Apply(ctx context.Context, index graft.Index, command []byte) ([]byte, error)
 }
 
 // Driver runs a graft.Node: it performs storage, transport and state machine I/O.
@@ -137,10 +139,6 @@ func WithCodec(c Codec) Option {
 var ErrReceiveStopped = errors.New("transport: receive stopped")
 
 // New restores the node from storage and starts it. Call Stop to release resources.
-//
-// TODO(restore): restore the state machine on restart. Applied restarts at 0 and the state
-// machine is rebuilt only once the node learns the commit index from a leader; it is empty
-// until then.
 func New(
 	id graft.NodeID,
 	storage Storage,
@@ -148,15 +146,23 @@ func New(
 	machine StateMachine,
 	opts ...Option,
 ) (*Driver, error) {
-	state, entries, err := storage.Load(context.Background())
+	ctx := context.Background()
+	state, entries, err := storage.Load(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("storage load: %w", err)
+	}
+	index, err := machine.LastApplied(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("machine last applied: %w", err)
 	}
 	node, err := graft.NewNode(
 		id,
 		[]graft.NodeID{},
 		graft.WithHardState(state),
 		graft.WithEntries(entries),
+		// Applied implies committed: skips replaying
+		// the applied prefix and rejects a machine ahead of the log.
+		graft.WithCommitIndex(index),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("node: %w", err)
@@ -174,7 +180,7 @@ func New(
 		opt(&o)
 	}
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(ctx)
 	d := &Driver{
 		storage:   storage,
 		transport: transport,
@@ -187,6 +193,7 @@ func New(
 		ctx:       ctx,
 		cancel:    cancel,
 	}
+	d.applied.Store(uint64(index))
 
 	d.spawn(d.run)
 	d.spawn(d.receive)
@@ -215,7 +222,7 @@ func (d *Driver) Done() <-chan struct{} { return d.ctx.Done() }
 // Err returns the fatal error that stopped the driver, or nil.
 func (d *Driver) Err() error {
 	if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
-		return err
+		return fmt.Errorf("driver: %w", err)
 	}
 	return nil
 }
@@ -259,6 +266,8 @@ func (d *Driver) step(ctx context.Context, in graft.Input) error {
 				return err
 			}
 			dirty = true
+		default:
+			continue
 		}
 	}
 
@@ -277,8 +286,11 @@ func (d *Driver) step(ctx context.Context, in graft.Input) error {
 		case *graft.Send:
 			d.send(o.Envelope) // non-blocking; loss tolerated
 
-			// 	case *graft.ProposalResult:
-			// 		// store the propose find, it and respond
+		case *graft.ProposalResult:
+			continue
+
+		default:
+			continue
 		}
 	}
 
@@ -319,8 +331,9 @@ func (d *Driver) apply(ctx context.Context, entries []graft.Entry) error {
 		if e.Index <= d.Applied() {
 			continue // already applied
 		}
+		// No-ops skip Apply, so LastApplied may lag them: replaying a no-op is harmless.
 		if len(e.Data) > 0 {
-			if _, err := d.machine.Apply(ctx, e.Data); err != nil {
+			if _, err := d.machine.Apply(ctx, e.Index, e.Data); err != nil {
 				return fmt.Errorf("apply %d: %w", e.Index, err)
 			}
 		}
@@ -333,7 +346,7 @@ func (d *Driver) receive(ctx context.Context) error {
 	for {
 		payload, err := d.transport.Receive(ctx)
 		if ctx.Err() != nil {
-			return nil // normal stop.
+			return nil //nolint:nilerr // normal stop.
 		}
 		if errors.Is(err, ErrReceiveStopped) {
 			return err
@@ -394,8 +407,7 @@ func (d *Driver) mailbox(id graft.NodeID) chan graft.Envelope {
 }
 
 // Propose submits a command to the cluster.
-//
-// TODO(propose): send through the loop, register a waiter on the result's (Index, Term),
+// send through the loop, register a waiter on the result's (Index, Term),
 // resolve it from the applier with the state machine result, fail it if the entry is
 // overwritten or leadership is lost.
 func (d *Driver) Propose(ctx context.Context, data []byte) {

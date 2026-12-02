@@ -36,6 +36,7 @@ type options struct {
 	hardState PersistState
 	entries   []Entry
 	seed      uint64
+	commit    Index
 }
 
 // WithSeed makes the randomized election timeouts deterministic. Default: 0.
@@ -54,6 +55,13 @@ func WithEntries(entries []Entry) Option {
 	return func(o *options) { o.entries = slices.Clone(entries) }
 }
 
+// WithCommitIndex restores a known commit floor after a restart, typically the state
+// machine's last applied index (applied implies committed). It must not exceed the last
+// restored entry.
+func WithCommitIndex(index Index) Option {
+	return func(o *options) { o.commit = index }
+}
+
 // NewNode returns a follower. peers lists the other cluster members (id excluded).
 // Without options, it starts at term 0 with an empty log.
 func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
@@ -61,21 +69,45 @@ func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
+	if err := validateMembers(id, peers); err != nil {
+		return nil, err
+	}
+	if err := o.validateRestore(); err != nil {
+		return nil, err
+	}
+	s := newNodeState(id, peers, o.seed)
+	s.volatile.commitIndex = o.commit
+	s.persistent = persistentState{
+		log:         raftLog{entries: o.entries},
+		currentTerm: o.hardState.Term,
+		votedFor:    o.hardState.VotedFor,
+	}
+	return &Node{s: s}, nil
+}
+
+// validateMembers checks id is not None and peers holds distinct ids, none None or id.
+func validateMembers(id NodeID, peers []NodeID) error {
 	if id == None {
-		return nil, fmt.Errorf("%w: %d is reserved (None)", ErrInvalidID, id)
+		return fmt.Errorf("%w: %d is reserved (None)", ErrInvalidID, id)
 	}
 	seen := map[NodeID]bool{id: true}
 	for _, p := range peers {
 		if p == None || seen[p] {
-			return nil, fmt.Errorf("%w: %d is None, self or duplicated", ErrInvalidPeers, p)
+			return fmt.Errorf("%w: %d is None, self or duplicated", ErrInvalidPeers, p)
 		}
 		seen[p] = true
 	}
+	return nil
+}
+
+// validateRestore checks the restored log is contiguous from 1, with terms non-decreasing
+// and not above the hard state, and the commit index within it.
+func (o *options) validateRestore() error {
 	for i, e := range o.entries {
-		if e.Index != Index(i+1) || // index continuous
-			(i > 0 && e.Term < o.entries[i-1].Term) || // term monotically increasing
-			e.Term > o.hardState.Term { // term coherence
-			return nil, fmt.Errorf(
+		if e.Index != Index(i+1) ||
+			(i > 0 && e.Term < o.entries[i-1].Term) ||
+			e.Term > o.hardState.Term {
+			return fmt.Errorf(
 				"%w: entry %d (index %d, term %d)",
 				ErrInvalidEntries,
 				i,
@@ -84,13 +116,10 @@ func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
 			)
 		}
 	}
-	s := newNodeState(id, peers, o.seed)
-	s.persistent = persistentState{
-		log:         raftLog{entries: o.entries},
-		currentTerm: o.hardState.Term,
-		votedFor:    o.hardState.VotedFor,
+	if last := Index(len(o.entries)); o.commit > last {
+		return fmt.Errorf("%w: commit %d beyond last entry %d", ErrInvalidEntries, o.commit, last)
 	}
-	return &Node{s: s}, nil
+	return nil
 }
 
 // Step feeds one Input and returns the Outputs to perform. Every PersistState must be on
