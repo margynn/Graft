@@ -48,13 +48,10 @@ func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
 	// Same term as ours (onReceive already stepped down on higher terms): the sender is
 	// the legitimate leader. Candidates give up; everyone records it and resets the timer.
 	n.becomeFollower(m.Term, from)
-	written, resp := n.appendEntries(m)
 
-	// 2. Log: consistency check, append, commit. New entries are persisted before the reply.
-	return append(
-		n.persistEntries(written),
-		n.send(from, &resp),
-	)
+	// 2. Log: consistency check, append, commit.
+	resp := n.appendEntries(m)
+	return []Output{n.send(from, &resp)}
 }
 
 // onAppendEntriesResponse advances replication and commit progress. Any response

@@ -31,7 +31,7 @@ func checkOrder(out []graft.Output) error {
 	sent, proposals := false, 0
 	for i, o := range out {
 		switch o.(type) {
-		case *graft.PersistState, *graft.PersistEntries:
+		case *graft.Persist:
 			if sent {
 				return fmt.Errorf("output %d: %T after a Send", i, o)
 			}
@@ -65,7 +65,7 @@ func checkProposal(out []graft.Output) (*graft.ProposalResult, error) {
 // checkState checks a PersistState against the previous one (Figure 2): currentTerm
 // never decreases (§5.1), and votedFor changes within a term only from None (§5.2: one
 // vote per term, which guarantees one leader per term).
-func checkState(old, next graft.PersistState) error {
+func checkState(old, next graft.Persist) error {
 	if next.Term < old.Term {
 		return fmt.Errorf("term decreases: %d -> %d", old.Term, next.Term)
 	}
@@ -87,7 +87,7 @@ func checkEntries(node *member, entries []graft.Entry, isLeader bool) error {
 	if len(entries) == 0 {
 		return fmt.Errorf("empty PersistEntries")
 	}
-	from, last := entries[0].Index, graft.Index(len(node.disk.log))
+	from, last := entries[0].Index, graft.Index(len(node.disk.state.Entries))
 	if from == 0 || from > last+1 {
 		return fmt.Errorf("PersistEntries from %d, disk log ends at %d", from, last)
 	}
@@ -105,7 +105,7 @@ func checkEntries(node *member, entries []graft.Entry, isLeader bool) error {
 			last,
 		)
 	}
-	return checkLog(slices.Concat(node.disk.log[:from-1], entries), node.disk.state.Term)
+	return checkLog(slices.Concat(node.disk.state.Entries[:from-1], entries), node.disk.state.Term)
 }
 
 // checkLog checks a whole persisted log (§5.3): indices 1..n, terms non-decreasing (a
@@ -144,11 +144,11 @@ func (c *C) checkCommit(node *member, index graft.Index) error {
 	if index <= node.commit {
 		return fmt.Errorf("commit does not advance: %d -> %d", node.commit, index)
 	}
-	if index > graft.Index(len(node.disk.log)) {
-		return fmt.Errorf("commit %d beyond disk log end %d", index, len(node.disk.log))
+	if index > graft.Index(len(node.disk.state.Entries)) {
+		return fmt.Errorf("commit %d beyond disk log end %d", index, len(node.disk.state.Entries))
 	}
 	for i := node.commit + 1; i <= index; i++ {
-		e := node.disk.log[i-1]
+		e := node.disk.state.Entries[i-1]
 		if i > graft.Index(len(c.committed)) {
 			c.committed = append(c.committed, e) // first commit of this index
 			continue
@@ -189,7 +189,7 @@ func (c *C) checkLeader(id graft.NodeID, wasLeader bool) error {
 		return nil
 	}
 	for i, e := range c.committed {
-		if i >= len(node.disk.log) || !sameEntry(node.disk.log[i], e) {
+		if i >= len(node.disk.state.Entries) || !sameEntry(node.disk.state.Entries[i], e) {
 			return fmt.Errorf(
 				"leader completeness: leader of term %d misses committed %+v",
 				term,
@@ -205,7 +205,7 @@ func (c *C) checkLeader(id graft.NodeID, wasLeader bool) error {
 func (c *C) checkLogMatching() error {
 	for i, a := range c.ids {
 		for _, b := range c.ids[i+1:] {
-			la, lb := c.nodes[a].disk.log, c.nodes[b].disk.log
+			la, lb := c.nodes[a].disk.state.Entries, c.nodes[b].disk.state.Entries
 			// Highest index where both terms match; everything before must be identical.
 			k := min(len(la), len(lb))
 			for k > 0 && la[k-1].Term != lb[k-1].Term {

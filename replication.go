@@ -1,16 +1,14 @@
 package graft
 
-import "slices"
-
 // appendEntries applies m to the log (§5.3). It returns the index of the first entry
 // written (0 if none) and the response to send back:
 //   - log mismatch at PrevLogIndex: rejected, with a conflict hint (see conflictHint).
 //   - unordered or noncontiguous entries: rejected without hint; log and commit unchanged.
 //   - otherwise: accepted, MatchIndex covering exactly the entries of m.
-func (n *nodeState) appendEntries(m *AppendEntries) (written Index, resp AppendEntriesResponse) {
+func (n *nodeState) appendEntries(m *AppendEntries) AppendEntriesResponse {
 	if !n.persistent.log.matches(m.PrevLogIndex, m.PrevLogTerm) {
 		conflictingIndex, conflictingTerm := n.persistent.log.conflictHint(m.PrevLogIndex)
-		return 0, AppendEntriesResponse{
+		return AppendEntriesResponse{
 			Term:          n.persistent.currentTerm,
 			Success:       false,
 			ConflictTerm:  conflictingTerm,
@@ -21,7 +19,7 @@ func (n *nodeState) appendEntries(m *AppendEntries) (written Index, resp AppendE
 	// Only a buggy leader sends this: reject rather than corrupt the log. No hint, so the
 	// leader falls back to its confirmed prefix.
 	if !m.hasContiguousEntries() {
-		return 0, AppendEntriesResponse{
+		return AppendEntriesResponse{
 			Term:    n.persistent.currentTerm,
 			Success: false,
 		}
@@ -41,22 +39,9 @@ func (n *nodeState) appendEntries(m *AppendEntries) (written Index, resp AppendE
 		min(m.LeaderCommit, indexLastNewEntry),
 	)
 
-	return from, AppendEntriesResponse{
+	return AppendEntriesResponse{
 		Term:       n.persistent.currentTerm,
 		Success:    true,
 		MatchIndex: m.PrevLogIndex + Index(len(m.Entries)),
-	}
-}
-
-// persistEntries returns the PersistEntries for a log written from index on, or nil if
-// nothing was written (index 0).
-func (n *nodeState) persistEntries(from Index) []Output {
-	if from == 0 {
-		return nil
-	}
-	return []Output{
-		&PersistEntries{
-			Entries: slices.Clone(n.persistent.log.fromIndex(from)),
-		},
 	}
 }

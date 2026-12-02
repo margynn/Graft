@@ -30,9 +30,8 @@ func (n *nodeState) onPropose(p *Propose) []Output {
 		Term:  n.persistent.currentTerm,
 		Index: n.persistent.log.lastIndex() + 1,
 	}
-	written := n.persistent.log.appendEntries([]Entry{e})
+	n.persistent.log.appendEntries([]Entry{e})
 	n.advanceCommit() // single-node cluster: commits right away
-
 	result := []Output{
 		&ProposalResult{
 			Accepted: true,
@@ -41,7 +40,6 @@ func (n *nodeState) onPropose(p *Propose) []Output {
 			Leader:   n.id,
 		},
 	}
-	persist := n.persistEntries(written)
 	sends := n.heartbeat()
-	return slices.Concat(result, persist, sends) // order is important. Persistence before sends
+	return slices.Concat(result, sends)
 }

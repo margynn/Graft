@@ -51,19 +51,12 @@ type Output interface {
 	isOutput()
 }
 
-// PersistState saves currentTerm and votedFor. It must be on stable storage before any
-// Send that follows it (Figure 2). A later PersistState supersedes an earlier one.
-type PersistState struct {
+// Persist is the persistent state changed by one Step (Figure 2). It must be stable
+// before any Send or Commit of that Step. At most one, first in Outputs.
+type Persist struct {
 	Term     Term
 	VotedFor NodeID
-}
-
-// PersistEntries overwrites the stored log from Entries[0].Index on: drop the old suffix,
-// write these. Like PersistState, it must be on stable storage before any Send that
-// follows it. Unlike PersistState, none can be skipped: apply them all, in order.
-// Reapplying one is harmless. Entries is owned by the caller.
-type PersistEntries struct {
-	Entries []Entry
+	Entries  []Entry // replaces the log from Entries[0].Index on; nil if unchanged
 }
 
 // Commit reports that the log is committed up to Index; emitted when it advances.
@@ -91,8 +84,7 @@ type ProposalResult struct {
 	Leader   NodeID
 }
 
-func (*PersistState) isOutput()   {}
-func (*PersistEntries) isOutput() {}
+func (*Persist) isOutput()        {}
 func (*Commit) isOutput()         {}
 func (*Send) isOutput()           {}
 func (*ProposalResult) isOutput() {}

@@ -100,8 +100,7 @@ func TestNewNodeRestore(t *testing.T) {
 
 	entries := []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 3}}
 	n, err := NewNode(1, []NodeID{2, 3},
-		WithHardState(PersistState{Term: 3, VotedFor: 2}),
-		WithEntries(entries),
+		WithState(Persist{Term: 3, VotedFor: 2, Entries: entries}),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +134,7 @@ func TestNewNodeInvalidEntries(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := NewNode(1, nil, WithHardState(PersistState{Term: 2}), WithEntries(tt.entries))
+			_, err := NewNode(1, nil, WithState(Persist{Term: 2, Entries: tt.entries}))
 			if !errors.Is(err, ErrInvalidEntries) {
 				t.Fatalf("err=%v, want %v", err, ErrInvalidEntries)
 			}
@@ -164,8 +163,7 @@ func TestNewNodeCommitIndex(t *testing.T) {
 			t.Parallel()
 
 			n, err := NewNode(1, nil,
-				WithHardState(PersistState{Term: 1}),
-				WithEntries(tt.entries),
+				WithState(Persist{Term: 1, Entries: tt.entries}),
 				WithCommitIndex(tt.commit),
 			)
 			if tt.wantErr {

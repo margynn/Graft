@@ -34,15 +34,17 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	if len(got) != 2+n.peers.len() {
 		t.Fatalf("got %d outputs, want %d", len(got), 2+n.peers.len())
 	}
-	wantPersist := &PersistEntries{
-		Entries: []Entry{{Data: []byte("x"), Term: 2, Index: last + 1}},
+	wantPersist := &Persist{
+		Term:     2,
+		VotedFor: 1,
+		Entries:  []Entry{{Data: []byte("x"), Term: 2, Index: last + 1}},
 	}
 	want := &ProposalResult{Accepted: true, Index: last + 1, Term: 2, Leader: 1}
-	if !reflect.DeepEqual(got[0], want) {
-		t.Fatalf("got %+v, want %+v", got[0], want)
-	}
-	if !reflect.DeepEqual(got[1], wantPersist) {
+	if !reflect.DeepEqual(got[0], wantPersist) {
 		t.Fatalf("got %+v, want %+v", got[1], wantPersist)
+	}
+	if !reflect.DeepEqual(got[1], want) {
+		t.Fatalf("got %+v, want %+v", got[0], want)
 	}
 	e := n.persistent.log.fromIndex(last + 1)
 	if len(e) != 1 || !bytes.Equal(e[0].Data, []byte("x")) || e[0].Term != 2 {

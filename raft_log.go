@@ -6,6 +6,7 @@ import "slices"
 // Its zero value is an empty log, with a virtual entry at index 0, term 0.
 type raftLog struct {
 	entries []Entry
+	written Index // lowest index written since the last takeWritten, 0 if none
 }
 
 func (l *raftLog) lastIndex() Index {
@@ -129,7 +130,21 @@ func (l *raftLog) appendEntries(entries []Entry) Index {
 			l.entries = l.entries[:entry.Index-1]
 		}
 		l.entries = append(l.entries, entries[i:]...)
+		if l.written == 0 || entry.Index < l.written {
+			l.written = entry.Index
+		}
 		return entry.Index
 	}
 	return 0
+}
+
+// takeWritten returns a copy of the entries written since the last call (nil if none)
+// and resets the tracking.
+func (l *raftLog) takeWritten() []Entry {
+	if l.written == 0 {
+		return nil
+	}
+	entries := slices.Clone(l.fromIndex(l.written))
+	l.written = 0
+	return entries
 }

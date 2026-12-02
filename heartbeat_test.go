@@ -46,7 +46,7 @@ func TestOnAppendEntries(t *testing.T) {
 			term:       3,
 			wantLeader: 2,
 			wantOut: []Output{
-				&PersistState{Term: 3},
+				&Persist{Term: 3},
 				&Send{
 					Envelope{
 						From:    1,

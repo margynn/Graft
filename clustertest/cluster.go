@@ -41,8 +41,7 @@ type member struct {
 
 // disk define the persistent storage of a raft member.
 type disk struct {
-	state graft.PersistState
-	log   []graft.Entry
+	state graft.Persist
 }
 
 // Option configures New.
@@ -99,11 +98,11 @@ func New(n int, opts ...Option) (*C, error) {
 			raft:   node,
 			commit: graft.Index(0),
 			disk: disk{
-				state: graft.PersistState{
+				state: graft.Persist{
 					Term:     graft.Term(0),
 					VotedFor: graft.None,
+					Entries:  []graft.Entry{},
 				},
-				log: []graft.Entry{},
 			},
 		}
 	}
@@ -200,8 +199,7 @@ func (c *C) restart(id graft.NodeID) error {
 		id,
 		peers(c.ids, id),
 		graft.WithSeed(c.opts.seed),
-		graft.WithEntries(c.nodes[id].disk.log),
-		graft.WithHardState(c.nodes[id].disk.state),
+		graft.WithState(c.nodes[id].disk.state),
 	)
 	if err != nil {
 		return fmt.Errorf("node %d restart: %w", id, err)
@@ -340,17 +338,20 @@ func (c *C) apply(id graft.NodeID, out []graft.Output) error {
 	isLeader := node.raft.Role() == graft.RoleLeader
 	for _, o := range out {
 		switch e := o.(type) {
-		case *graft.PersistState:
+		case *graft.Persist:
 			if err := checkState(node.disk.state, *e); err != nil {
 				return err
 			}
-			node.disk.state = *e
-
-		case *graft.PersistEntries:
-			if err := checkEntries(node, e.Entries, isLeader); err != nil {
-				return err
+			node.disk.state.Term, node.disk.state.VotedFor = e.Term, e.VotedFor
+			if len(e.Entries) > 0 { // nil: log unchanged
+				if err := checkEntries(node, e.Entries, isLeader); err != nil {
+					return err
+				}
+				node.disk.state.Entries = slices.Concat(
+					node.disk.state.Entries[:e.Entries[0].Index-1],
+					e.Entries,
+				)
 			}
-			node.disk.log = slices.Concat(node.disk.log[:e.Entries[0].Index-1], e.Entries)
 
 		case *graft.Commit:
 			if err := c.checkCommit(node, e.Index); err != nil {

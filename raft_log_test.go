@@ -320,7 +320,7 @@ func TestRaftLogEntriesFrom(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			log := raftLog{entries}
+			log := raftLog{entries: entries}
 			got := log.entriesFrom(tc.index, tc.maxBytes)
 
 			if !slices.EqualFunc(got, tc.want, func(a, b Entry) bool {

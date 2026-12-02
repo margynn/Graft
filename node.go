@@ -33,10 +33,9 @@ type Node struct {
 type Option func(*options)
 
 type options struct {
-	hardState PersistState
-	entries   []Entry
-	seed      uint64
-	commit    Index
+	persist Persist
+	seed    uint64
+	commit  Index
 }
 
 // WithSeed makes the randomized election timeouts deterministic. Default: 0.
@@ -44,15 +43,13 @@ func WithSeed(seed uint64) Option {
 	return func(o *options) { o.seed = seed }
 }
 
-// WithHardState restores the last persisted PersistState after a restart.
-func WithHardState(s PersistState) Option {
-	return func(o *options) { o.hardState = s }
-}
-
-// WithEntries restores the persisted log after a restart. Entries must start at index 1
-// and be contiguous. The slice is cloned.
-func WithEntries(entries []Entry) Option {
-	return func(o *options) { o.entries = slices.Clone(entries) }
+// WithState restores the last persisted Persist after a restart. Entries must start at
+// index 1 and be contiguous. The slice is cloned.
+func WithState(s Persist) Option {
+	return func(o *options) {
+		s.Entries = slices.Clone(s.Entries)
+		o.persist = s
+	}
 }
 
 // WithCommitIndex restores a known commit floor after a restart, typically the state
@@ -78,9 +75,9 @@ func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
 	s := newNodeState(id, peers, o.seed)
 	s.volatile.commitIndex = o.commit
 	s.persistent = persistentState{
-		log:         raftLog{entries: o.entries},
-		currentTerm: o.hardState.Term,
-		votedFor:    o.hardState.VotedFor,
+		log:         raftLog{entries: o.persist.Entries},
+		currentTerm: o.persist.Term,
+		votedFor:    o.persist.VotedFor,
 	}
 	return &Node{s: s}, nil
 }
@@ -103,10 +100,10 @@ func validateMembers(id NodeID, peers []NodeID) error {
 // validateRestore checks the restored log is contiguous from 1, with terms non-decreasing
 // and not above the hard state, and the commit index within it.
 func (o *options) validateRestore() error {
-	for i, e := range o.entries {
+	for i, e := range o.persist.Entries {
 		if e.Index != Index(i+1) ||
-			(i > 0 && e.Term < o.entries[i-1].Term) ||
-			e.Term > o.hardState.Term {
+			(i > 0 && e.Term < o.persist.Entries[i-1].Term) ||
+			e.Term > o.persist.Term {
 			return fmt.Errorf(
 				"%w: entry %d (index %d, term %d)",
 				ErrInvalidEntries,
@@ -116,7 +113,7 @@ func (o *options) validateRestore() error {
 			)
 		}
 	}
-	if last := Index(len(o.entries)); o.commit > last {
+	if last := Index(len(o.persist.Entries)); o.commit > last {
 		return fmt.Errorf("%w: commit %d beyond last entry %d", ErrInvalidEntries, o.commit, last)
 	}
 	return nil

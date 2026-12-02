@@ -162,7 +162,11 @@ func TestTakeLeadAppendsNoOp(t *testing.T) {
 		t.Fatalf("log tail = %+v, want %+v", got, []Entry{noop})
 	}
 
-	wantPersist := &PersistEntries{Entries: []Entry{noop}}
+	wantPersist := &Persist{
+		Term:     2,
+		VotedFor: 1,
+		Entries:  []Entry{noop},
+	}
 	if !reflect.DeepEqual(out[0], wantPersist) {
 		t.Fatalf("first output = %+v, want %+v", out[0], wantPersist)
 	}

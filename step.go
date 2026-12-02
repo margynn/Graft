@@ -1,9 +1,13 @@
 package graft
 
+import "slices"
+
 // step applies in and returns the outputs to perform (see Node.Step).
 func (n *nodeState) step(in Input) []Output {
-	before := n.hardState()
-	committed := n.volatile.commitIndex
+	// State before step is executed.
+	preTerm := n.persistent.currentTerm
+	preVotedFor := n.persistent.votedFor
+	preCommitted := n.volatile.commitIndex
 
 	var out []Output
 	switch in := in.(type) {
@@ -20,27 +24,29 @@ func (n *nodeState) step(in Input) []Output {
 		out = n.onTransferLeadership(in.To)
 	}
 
-	// Persistent state must be stable before responding to RPCs (Figure 2): if currentTerm
-	// or votedFor changed during this step, PersistState is emitted first, exactly once.
-	if hs := n.hardState(); hs != before {
-		out = append([]Output{&hs}, out...)
+	// State after step is executed.
+	postTerm := n.persistent.currentTerm
+	postVotedFor := n.persistent.votedFor
+	postCommitted := n.volatile.commitIndex
+	entries := n.persistent.log.takeWritten()
+
+	// Persist emitted first. MUST be stable on storage before responding to RPCs (Figure 2).
+	// Driver may rely on the order.
+	if postTerm != preTerm || postVotedFor != preVotedFor || entries != nil {
+		out = slices.Insert(out, 0, Output(&Persist{
+			Term:     n.persistent.currentTerm,
+			VotedFor: n.persistent.votedFor,
+			Entries:  entries,
+		}))
 	}
 	// Last: the caller applies after persisting this Step (see Commit).
-	if n.volatile.commitIndex > committed {
+	if postCommitted > preCommitted {
 		out = append(out, &Commit{
-			Index:   n.volatile.commitIndex,
-			Entries: n.persistent.log.between(committed, n.volatile.commitIndex),
+			Index:   postCommitted,
+			Entries: n.persistent.log.between(preCommitted, postCommitted),
 		})
 	}
 	return out
-}
-
-// hardState returns the persistent fields the caller must save (the log excepted).
-func (n *nodeState) hardState() PersistState {
-	return PersistState{
-		Term:     n.persistent.currentTerm,
-		VotedFor: n.persistent.votedFor,
-	}
 }
 
 // onTick advances logical time: leaders send a heartbeat every tick; others start a

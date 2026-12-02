@@ -33,7 +33,7 @@ func TestStepPersistsOnceFirst(t *testing.T) {
 	}))
 
 	want := []Output{
-		&PersistState{
+		&Persist{
 			Term:     5,
 			VotedFor: 2,
 		},
@@ -52,7 +52,7 @@ func TestStepNoPersistWhenUnchanged(t *testing.T) {
 
 	n := leaderAt(2)
 	for _, o := range n.step(&Tick{}) {
-		if _, ok := o.(*PersistState); ok {
+		if _, ok := o.(*Persist); ok {
 			t.Fatal("unexpected PersistState on heartbeat")
 		}
 	}

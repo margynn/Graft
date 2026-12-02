@@ -20,7 +20,7 @@ func TestAppendEntriesPartialRPCDoesNotDecreaseCommit(t *testing.T) {
 
 	// The leader has committed through 3, but this batch only confirms entry 1.
 	// Preserve the already committed prefix without committing the unconfirmed tail.
-	if _, resp := n.appendEntries(&AppendEntries{
+	if resp := n.appendEntries(&AppendEntries{
 		Entries:      entries[:1],
 		LeaderCommit: 3,
 	}); !resp.Success {
@@ -80,7 +80,7 @@ func TestAppendEntriesRejectsInvalidIndices(t *testing.T) {
 			n.persistent.log = raftLog{entries: slices.Clone(wantLog)}
 			n.volatile.commitIndex = 1
 
-			if _, resp := n.appendEntries(&AppendEntries{
+			if resp := n.appendEntries(&AppendEntries{
 				PrevLogIndex: 1,
 				PrevLogTerm:  1,
 				Entries:      tt.entries,
@@ -220,7 +220,7 @@ func TestAppendEntries(t *testing.T) {
 			n := newNodeState(1, nil, 0)
 			n.persistent.log = raftLog{entries: slices.Clone(tt.log)}
 			n.volatile.commitIndex = tt.commit
-			if _, resp := n.appendEntries(&tt.message); resp.Success != tt.wantOK {
+			if resp := n.appendEntries(&tt.message); resp.Success != tt.wantOK {
 				t.Fatalf("success = %v, want %v", resp.Success, tt.wantOK)
 			}
 			if !reflect.DeepEqual(n.persistent.log.entries, tt.wantLog) {
@@ -241,8 +241,7 @@ func TestStepPersistsAppendedEntriesFirst(t *testing.T) {
 	got := n.step(recv(2, &AppendEntries{Term: 1, Entries: entries}))
 
 	want := []Output{
-		&PersistState{Term: 1},
-		&PersistEntries{Entries: entries},
+		&Persist{Term: 1, Entries: entries},
 		n.send(2, &AppendEntriesResponse{Term: 1, MatchIndex: 2, Success: true}),
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -257,7 +256,7 @@ func TestStepNoPersistForDuplicateEntries(t *testing.T) {
 	m := &AppendEntries{Term: 1, Entries: []Entry{{Index: 1, Term: 1}}}
 	n.step(recv(2, m))
 	for _, o := range n.step(recv(2, m)) {
-		if _, ok := o.(*PersistEntries); ok {
+		if _, ok := o.(*Persist); ok {
 			t.Fatalf("unexpected PersistEntries for a duplicate: %+v", o)
 		}
 	}
@@ -281,7 +280,7 @@ func TestStepPersistsFromConflict(t *testing.T) {
 		Entries:      []Entry{{Index: 2, Term: 2}},
 	}))
 
-	p, ok := got[0].(*PersistEntries)
+	p, ok := got[0].(*Persist)
 	want := []Entry{{Index: 2, Term: 2}}
 	if !ok || !reflect.DeepEqual(p.Entries, want) {
 		t.Fatalf("got %+v, want PersistEntries %+v", got[0], want)
@@ -294,7 +293,7 @@ func TestPersistEntriesDoNotAliasLog(t *testing.T) {
 	n := newNodeState(1, []NodeID{2, 3}, 0)
 	m := &AppendEntries{Entries: []Entry{{Index: 1, Term: 0}}}
 	got := n.step(recv(2, m))
-	got[0].(*PersistEntries).Entries[0].Term = 9
+	got[0].(*Persist).Entries[0].Term = 9
 	if n.persistent.log.termAt(1) != 0 {
 		t.Fatal("PersistEntries aliases the log")
 	}
@@ -332,7 +331,7 @@ func TestAppendEntriesConflictHint(t *testing.T) {
 	} {
 		n := newNodeState(1, nil, 0)
 		n.persistent.log = log112223()
-		_, resp := n.appendEntries(&AppendEntries{
+		resp := n.appendEntries(&AppendEntries{
 			PrevLogIndex: tt.prevIndex,
 			PrevLogTerm:  tt.prevTerm,
 		})

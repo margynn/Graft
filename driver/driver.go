@@ -38,22 +38,32 @@ import (
 
 // Storage persists the node's term, vote and log.
 type Storage interface {
-	SaveState(ctx context.Context, state graft.PersistState) error
-	SaveEntries(ctx context.Context, entries []graft.Entry) error
+	SaveState(ctx context.Context, state graft.Persist) error
 	Sync(ctx context.Context) error
-	Load(ctx context.Context) (graft.PersistState, []graft.Entry, error)
+	Load(ctx context.Context) (graft.Persist, error)
 }
 
+// // Storage is a durable key -> blob store. The driver owns every key and byte; the
+// // implementer only stores them.
+// //
+// // One rule: Put is atomic and durable. When it returns nil, a later Get (even after a
+// // crash) sees the new value; if it fails or crashes, Get sees the old value or the new
+// // one, never a mix.
 // type Storage interface {
-// 	Append(ctx context.Context, record []byte) error // add at the end
-// 	Sync(ctx context.Context) error                  // make appended records durable
-// 	Replay(ctx context.Context) ([][]byte, error)    // all records, in order (at startup)
+// 	// Put replaces key's value.
+// 	Put(ctx context.Context, key string, value []byte) error
+// 	// Get returns key's value, or nil and no error if key is absent.
+// 	Get(ctx context.Context, key string) ([]byte, error)
+// 	// Delete removes key. Deleting an absent key is not an error. Need not be durable:
+// 	// the driver only deletes unreachable keys.
+// 	Delete(ctx context.Context, key string) error
 // }
 
 // Transport moves opaque bytes between nodes.
 type Transport interface {
 	// Send delivers payload to node to. May block until ctx's deadline.
 	Send(ctx context.Context, to graft.NodeID, payload []byte) error
+
 	// Receive blocks until a payload arrives or ctx is done.
 	Receive(ctx context.Context) ([]byte, error)
 }
@@ -71,6 +81,7 @@ type StateMachine interface {
 	// with the state; 0 for an in-memory machine. It may lag (no-ops never reach Apply,
 	// entries are replayed), never lead.
 	LastApplied(ctx context.Context) (graft.Index, error)
+
 	// Apply applies command at index and persists index atomically with the state.
 	Apply(ctx context.Context, index graft.Index, command []byte) ([]byte, error)
 }
@@ -147,7 +158,7 @@ func New(
 	opts ...Option,
 ) (*Driver, error) {
 	ctx := context.Background()
-	state, entries, err := storage.Load(ctx)
+	state, err := storage.Load(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("storage load: %w", err)
 	}
@@ -158,8 +169,7 @@ func New(
 	node, err := graft.NewNode(
 		id,
 		[]graft.NodeID{},
-		graft.WithHardState(state),
-		graft.WithEntries(entries),
+		graft.WithState(state),
 		// Applied implies committed: skips replaying
 		// the applied prefix and rejects a machine ahead of the log.
 		graft.WithCommitIndex(index),
@@ -251,35 +261,12 @@ func (d *Driver) run(ctx context.Context) error {
 func (d *Driver) step(ctx context.Context, in graft.Input) error {
 	outputs := d.node.Step(in)
 
-	// Persist everything first, wherever it sits in outputs, then sync once.
-	dirty := false
 	for _, out := range outputs {
 		switch o := out.(type) {
-		case *graft.PersistState:
-			if err := d.storage.SaveState(ctx, *o); err != nil {
-				return err
-			}
-			dirty = true
-
-		case *graft.PersistEntries:
-			if err := d.storage.SaveEntries(ctx, o.Entries); err != nil {
-				return err
-			}
-			dirty = true
-		default:
+		case *graft.Persist:
+			//  implement persist
 			continue
-		}
-	}
 
-	if dirty {
-		if err := d.storage.Sync(ctx); err != nil {
-			return err
-		}
-	}
-
-	// Then the effects that depend on durability.
-	for _, out := range outputs {
-		switch o := out.(type) {
 		case *graft.Commit:
 			d.commit(ctx, o.Entries)
 
