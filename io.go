@@ -71,11 +71,13 @@ type PersistEntries struct {
 // log, in order, once every Persist* emitted before this Commit is stable. The caller
 // tracks what it applied (lastApplied, Figure 2).
 type Commit struct {
-	Index Index
+	Index
 }
 
 // Send delivers a message to a peer.
-type Send struct{ Envelope }
+type Send struct {
+	Envelope
+}
 
 // ProposalResult indicate the response from a proposal. When not Accepted, Leader is the
 // known leader to redirect to (None if unknown); Leader equal to the node that rejected
