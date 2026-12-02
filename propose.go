@@ -11,17 +11,22 @@ func (n *nodeState) onPropose(p *Propose) []Output {
 	if !ok || len(p.Data) == 0 {
 		return []Output{
 			&ProposalResult{
+				Term:     0,
 				Accepted: false,
 				Leader:   n.lead,
+				Transfer: false,
+				Index:    0,
 			},
 		}
 	}
 	if l.transferee != None {
 		return []Output{
 			&ProposalResult{
+				Term:     0,
 				Accepted: false,
 				Transfer: true,
 				Leader:   n.lead,
+				Index:    0,
 			},
 		}
 	}
@@ -35,6 +40,7 @@ func (n *nodeState) onPropose(p *Propose) []Output {
 	result := []Output{
 		&ProposalResult{
 			Accepted: true,
+			Transfer: false,
 			Index:    e.Index,
 			Term:     e.Term,
 			Leader:   n.id,

@@ -75,7 +75,7 @@ func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
 	s := newNodeState(id, peers, o.seed)
 	s.volatile.commitIndex = o.commit
 	s.persistent = persistentState{
-		log:         raftLog{entries: o.persist.Entries},
+		log:         raftLog{entries: o.persist.Entries, written: 0},
 		currentTerm: o.persist.Term,
 		votedFor:    o.persist.VotedFor,
 	}
@@ -169,6 +169,15 @@ func newNodeState(id NodeID, peers []NodeID, seed uint64) *nodeState {
 		role:  &follower{},
 		// Timing jitter, not security.
 		rng: rand.New(rand.NewPCG(seed, uint64(id))), //nolint:gosec // see above
+		persistent: persistentState{
+			log:         raftLog{entries: nil, written: 0},
+			currentTerm: 0,
+			votedFor:    None,
+		},
+		volatile:        volatileState{commitIndex: 0},
+		lead:            None,
+		elapsed:         0,
+		electionTimeout: 0,
 	}
 	n.resetTimer()
 	return n
@@ -211,9 +220,11 @@ func (n *nodeState) becomeCandidate() {
 // becomeLeader takes leadership and initializes replication state (§5.3).
 func (n *nodeState) becomeLeader() {
 	l := &leader{
-		nextIndex:    make(map[NodeID]Index, n.peers.len()),
-		matchIndex:   make(map[NodeID]Index, n.peers.len()),
-		recentActive: make(map[NodeID]struct{}, n.peers.len()),
+		transferee:    None,
+		transferTicks: 0,
+		nextIndex:     make(map[NodeID]Index, n.peers.len()),
+		matchIndex:    make(map[NodeID]Index, n.peers.len()),
+		recentActive:  make(map[NodeID]struct{}, n.peers.len()),
 	}
 	for _, p := range n.peers.all() {
 		l.nextIndex[p] = n.persistent.log.lastIndex() + 1

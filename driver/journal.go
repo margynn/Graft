@@ -19,7 +19,7 @@ type journal struct {
 }
 
 func newJournal(s Storage) *journal {
-	return &journal{storage: s}
+	return &journal{storage: s, next: 0}
 }
 
 // open replays every segment, in order, into the state NewNode restores, and positions

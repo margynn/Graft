@@ -81,13 +81,16 @@ func New(n int, opts ...Option) (*C, error) {
 		opt(&o)
 	}
 	c := &C{
-		ids:      makeIDs(n),
-		nodes:    make(map[graft.NodeID]*member, n),
-		isolated: make(map[graft.NodeID]struct{}),
-		crashed:  make(map[graft.NodeID]struct{}),
-		leaders:  make(map[graft.Term]graft.NodeID),
-		rng:      rand.New(rand.NewPCG(o.seed, 0)), //nolint:gosec // Timing jitter, not security.
-		opts:     o,
+		ids:       makeIDs(n),
+		nodes:     make(map[graft.NodeID]*member, n),
+		isolated:  make(map[graft.NodeID]struct{}),
+		crashed:   make(map[graft.NodeID]struct{}),
+		leaders:   make(map[graft.Term]graft.NodeID),
+		inflight:  make([]graft.Envelope, 0, n),
+		delayed:   make([]graft.Envelope, 0, n),
+		committed: make([]graft.Entry, 0, n),
+		rng:       rand.New(rand.NewPCG(o.seed, 0)), //nolint:gosec // Timing jitter, not security.
+		opts:      o,
 	}
 	for _, id := range c.ids {
 		node, err := graft.NewNode(id, peers(c.ids, id), graft.WithSeed(o.seed))
@@ -234,7 +237,13 @@ func (c *C) crashes() error {
 // Propose an entry to a node.
 func (c *C) Propose(id graft.NodeID) (*graft.ProposalResult, error) {
 	if _, ok := c.crashed[id]; ok {
-		return &graft.ProposalResult{Accepted: false}, nil
+		return &graft.ProposalResult{
+			Accepted: false,
+			Transfer: false,
+			Index:    0,
+			Term:     0,
+			Leader:   graft.None,
+		}, nil
 	}
 	out, err := c.step(id, &graft.Propose{
 		Data: randomBytes(c.rng, 32),

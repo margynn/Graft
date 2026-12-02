@@ -191,11 +191,13 @@ func New(
 		opts:      o,
 		machine:   machine,
 		node:      node,
+		applied:   atomic.Uint64{},
 		inbox:     make(chan graft.Envelope, o.inboxSize),
 		mailboxes: make(map[graft.NodeID]chan graft.Envelope),
 		applyc:    make(chan []graft.Entry, o.applySize),
 		ctx:       ctx,
 		cancel:    cancel,
+		wg:        sync.WaitGroup{},
 	}
 	d.applied.Store(uint64(index))
 

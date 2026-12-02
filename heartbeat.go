@@ -40,8 +40,11 @@ func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
 	if m.Term < n.persistent.currentTerm {
 		return []Output{
 			n.send(from, &AppendEntriesResponse{
-				Term:    n.persistent.currentTerm,
-				Success: false,
+				Term:          n.persistent.currentTerm,
+				Success:       false,
+				MatchIndex:    0,
+				ConflictTerm:  0,
+				ConflictIndex: 0,
 			}),
 		}
 	}

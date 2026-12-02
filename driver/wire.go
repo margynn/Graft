@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"slices"
 
 	"github.com/margynn/graft"
 )
@@ -37,10 +38,16 @@ func uvarint(b *[]byte) uint64 {
 	return d
 }
 
-func boolean(b *[]byte) bool {
+// u8 decodes one byte and advances the buffer past it. It panics on an empty buffer.
+func u8(b *[]byte) byte {
 	v := (*b)[0]
 	*b = (*b)[1:]
-	switch v {
+	return v
+}
+
+// boolean decodes a bool byte (0 or 1). It panics on any other value.
+func boolean(b *[]byte) bool {
+	switch u8(b) {
 	case 0:
 		return false
 	case 1:
@@ -50,11 +57,11 @@ func boolean(b *[]byte) bool {
 	}
 }
 
-func boolToUint(v bool) uint64 {
+func appendBool(b []byte, v bool) []byte {
 	if v {
-		return 1
+		return append(b, 1)
 	}
-	return 0
+	return append(b, 0)
 }
 
 func encodeEntries(entries []graft.Entry) []byte {
@@ -91,7 +98,7 @@ func decodeEntries(b *[]byte) []graft.Entry {
 		if dn > uint64(len(*b)) {
 			panic("invalid entry data length")
 		}
-		data := (*b)[:dn]
+		data := slices.Clone((*b)[:dn]) // owned: the input buffer may be reused
 		*b = (*b)[dn:]
 		entries = append(entries,
 			graft.Entry{
@@ -104,7 +111,11 @@ func decodeEntries(b *[]byte) []graft.Entry {
 	return entries
 }
 
-const envelopeV1 = 1
+const (
+	envelopeV1 = 1
+	// maxEnvelopeSize bounds what decodeEnvelope accepts, checked before decoding.
+	maxEnvelopeSize = 64 << 20
+)
 
 func encodeEnvelope(env graft.Envelope) []byte {
 	// Wire format:
@@ -118,7 +129,7 @@ func encodeEnvelope(env graft.Envelope) []byte {
 	//
 	//   bool = u8 (0 = false, 1 = true)
 	//
-	//   body by message type (fields in declaration order):
+	//   body by message type:
 	//
 	//     RequestVote / PreVote
 	//       term:uvarint
@@ -134,7 +145,7 @@ func encodeEnvelope(env graft.Envelope) []byte {
 	//       prevLogIndex:uvarint
 	//       prevLogTerm:uvarint
 	//       leaderCommit:uvarint
-	//       [entry]
+	//       entries (count:uvarint | entry[count], see encodeEntries)
 	//
 	//     AppendEntriesResponse
 	//       term:uvarint
@@ -148,9 +159,10 @@ func encodeEnvelope(env graft.Envelope) []byte {
 	//
 	// CRC32C covers all preceding bytes.
 
-	b := []byte{}
-	b = binary.AppendUvarint(b, envelopeV1)
-	b = binary.AppendUvarint(b, uint64(env.Message.Type()))
+	if env.Message == nil {
+		panic("driver: encode envelope without message")
+	}
+	b := []byte{envelopeV1, byte(env.Message.Type())}
 	b = binary.AppendUvarint(b, uint64(env.From))
 	b = binary.AppendUvarint(b, uint64(env.To))
 
@@ -162,7 +174,7 @@ func encodeEnvelope(env graft.Envelope) []byte {
 
 	case *graft.RequestVoteResponse:
 		b = binary.AppendUvarint(b, uint64(m.Term))
-		b = binary.AppendUvarint(b, boolToUint(m.VoteGranted))
+		b = appendBool(b, m.VoteGranted)
 
 	case *graft.PreVote:
 		b = binary.AppendUvarint(b, uint64(m.Term))
@@ -171,7 +183,7 @@ func encodeEnvelope(env graft.Envelope) []byte {
 
 	case *graft.PreVoteResponse:
 		b = binary.AppendUvarint(b, uint64(m.Term))
-		b = binary.AppendUvarint(b, boolToUint(m.VoteGranted))
+		b = appendBool(b, m.VoteGranted)
 
 	case *graft.AppendEntries:
 		b = binary.AppendUvarint(b, uint64(m.Term))
@@ -182,13 +194,16 @@ func encodeEnvelope(env graft.Envelope) []byte {
 
 	case *graft.AppendEntriesResponse:
 		b = binary.AppendUvarint(b, uint64(m.Term))
-		b = binary.AppendUvarint(b, boolToUint(m.Success))
+		b = appendBool(b, m.Success)
 		b = binary.AppendUvarint(b, uint64(m.MatchIndex))
 		b = binary.AppendUvarint(b, uint64(m.ConflictTerm))
 		b = binary.AppendUvarint(b, uint64(m.ConflictIndex))
 
 	case *graft.TimeoutNow:
 		b = binary.AppendUvarint(b, uint64(m.Term))
+
+	default:
+		panic(fmt.Sprintf("driver: encode unknown message %T", m))
 	}
 
 	return appendIntegrityChecksum(b)
@@ -201,26 +216,30 @@ func decodeEnvelope(b []byte) (_ graft.Envelope, err error) {
 		}
 	}()
 
+	if len(b) > maxEnvelopeSize {
+		return graft.Envelope{}, fmt.Errorf(
+			"envelope of %d bytes exceeds %d",
+			len(b),
+			maxEnvelopeSize,
+		)
+	}
 	b, ok := verifyIntegrityChecksum(b)
 	if !ok {
 		return graft.Envelope{}, errors.New("failed checksum")
 	}
 
-	version := uvarint(&b)
+	version := u8(&b)
 	if version != envelopeV1 {
 		return graft.Envelope{}, errors.New("version mismatch")
 	}
 
-	msgType := uvarint(&b)
+	msgType := graft.MessageType(u8(&b))
 	from := uvarint(&b)
 	to := uvarint(&b)
 
 	var message graft.Message
 
-	switch graft.MessageType(msgType) { //nolint:gosec // known messages types
-	case graft.MsgInvalid:
-		// nothing to decode
-
+	switch msgType {
 	case graft.MsgRequestVote:
 		term := uvarint(&b)
 		lastLogIndex := uvarint(&b)
@@ -289,8 +308,8 @@ func decodeEnvelope(b []byte) (_ graft.Envelope, err error) {
 		term := uvarint(&b)
 		message = &graft.TimeoutNow{Term: graft.Term(term)}
 
-	default:
-		panic("unknown message type")
+	default: // MsgInvalid or unknown
+		return graft.Envelope{}, fmt.Errorf("unknown message type %d", msgType)
 	}
 
 	if len(b) != 0 {

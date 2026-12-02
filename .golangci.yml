@@ -28,6 +28,7 @@ linters:
     - durationcheck # two durations multiplied
     - errcheck # unchecked errors
     - errorlint # error wrapping (errors.Is/As)
+    - exhaustruct_v5 # every field of graft structs set explicitly
     - exhaustive # exhaustive enum switches
     - govet # suspicious constructs
     - makezero # slice declared with non-zero length then appended
@@ -95,6 +96,9 @@ linters:
               desc: unsafe is forbidden
     exhaustive:
       default-signifies-exhaustive: true
+    exhaustruct_v5:
+      enforce-patterns:
+        - ^github\.com/margynn/graft(/.*)?\..+$
     gocognit:
       min-complexity: 50
     gocritic:
@@ -137,6 +141,7 @@ linters:
       - path: _test\.go
         linters:
           - dupl
+          - exhaustruct_v5
           - errcheck
           - gocritic
           - gosec
