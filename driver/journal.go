@@ -65,8 +65,8 @@ func (j *journal) count(ctx context.Context) (uint64, error) {
 }
 
 const (
-	segPrefix  = "seg/"
-	snapPrefix = "snap/"
+	segPrefix  = "seg_"
+	snapPrefix = "snap_"
 	metaKey    = "meta"
 )
 

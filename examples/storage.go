@@ -1,59 +1,63 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"maps"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/margynn/graft/driver"
 )
 
+// store keeps one file per key in dir. Put is atomic and durable (see writeAtomic).
 type store struct {
-	f    *os.File
-	data map[string][]byte
+	dir string
 }
 
 var _ driver.Storage = (*store)(nil)
 
-func newStore(path string) (*store, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", path, err)
+func newStore(dir string) (*store, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("mkdir %s: %w", dir, err)
 	}
-	s := &store{f: f, data: make(map[string][]byte)}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
-	for sc.Scan() {
-		k, v, ok := strings.Cut(sc.Text(), ":")
-		if !ok {
-			return nil, errors.New("invalid log")
-		}
-		s.data[k], err = hex.DecodeString(v)
-		if err != nil {
-			return nil, fmt.Errorf("decode hex: %w", err)
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	return s, nil
+	return &store{dir: dir}, nil
+}
+
+// file maps a key to its file: "seg/0001" -> "seg%2F0001".
+func (s *store) file(key string) string {
+	return filepath.Join(s.dir, url.PathEscape(key))
 }
 
 // Get implements [driver.Storage].
 func (s *store) Get(_ context.Context, key string) ([]byte, error) {
-	return s.data[key], nil // nil if absent, as driver.Storage requires
+	b, err := os.ReadFile(s.file(key))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil // absent, as driver.Storage requires
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get %s: %w", key, err)
+	}
+	return b, nil
 }
 
 // List implements [driver.Storage].
 func (s *store) List(_ context.Context, prefix string) ([]string, error) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", s.dir, err)
+	}
 	keys := []string{}
-	for key := range maps.Keys(s.data) {
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			continue // left by a crash mid-Put
+		}
+		key, err := url.PathUnescape(e.Name())
+		if err != nil {
+			return nil, fmt.Errorf("list %s: %w", e.Name(), err)
+		}
 		if strings.HasPrefix(key, prefix) {
 			keys = append(keys, key)
 		}
@@ -63,19 +67,26 @@ func (s *store) List(_ context.Context, prefix string) ([]string, error) {
 
 // Put implements [driver.Storage].
 func (s *store) Put(_ context.Context, key string, value []byte) error {
-	if _, err := fmt.Fprintf(s.f, "%s:%x\n", key, value); err != nil {
-		return fmt.Errorf("write %s: %w", key, err)
-	}
-	if err := s.f.Sync(); err != nil {
-		return fmt.Errorf("sync: %w", err)
-	}
-	s.data[key] = bytes.Clone(value)
-	return nil
+	return writeAtomic(s.file(key), value)
 }
 
-func (s *store) close() error {
-	if err := s.f.Close(); err != nil {
-		return fmt.Errorf("close: %w", err)
+// writeAtomic writes a temp file, syncs it, then renames it over path: rename is atomic,
+// so path is always the old content or the new one, never a mix.
+func writeAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", tmp, err)
+	}
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
+		return fmt.Errorf("write %s: %w", tmp, err)
+	}
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("sync %s: %w", tmp, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("rename %s: %w", tmp, err)
 	}
 	return nil
 }
