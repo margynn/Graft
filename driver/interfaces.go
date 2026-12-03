@@ -1,0 +1,48 @@
+package driver
+
+import (
+	"context"
+
+	"github.com/margynn/graft"
+)
+
+// Storage is a durable key -> blob store. The driver owns every key and byte; the
+// implementer only stores them.
+//
+// One rule: Put is atomic and durable. When it returns nil, a later Get (even after a
+// crash) sees the new value; if it fails or crashes, Get sees the old value or the new
+// one, never a mix.
+type Storage interface {
+	// Put replaces key's value.
+	Put(ctx context.Context, key string, value []byte) error
+
+	// Get returns key's value, or nil and no error if key is absent.
+	Get(ctx context.Context, key string) ([]byte, error)
+
+	// List returns every key starting with prefix, in any order.
+	List(ctx context.Context, prefix string) ([]string, error)
+}
+
+// Transport moves opaque bytes between nodes.
+type Transport interface {
+	// Send delivers payload to node to. May block until ctx's deadline.
+	Send(ctx context.Context, to graft.NodeID, payload []byte) error
+
+	// Receive blocks until a payload arrives or ctx is done.
+	Receive(ctx context.Context) ([]byte, error)
+}
+
+// StateMachine applies committed commands, in log order, on every node.
+//
+// Apply must be deterministic and persist index atomically with its effects. Business
+// failures (key not found, CAS mismatch) belong in the provider, thay are indexed
+// by the index; a returned error is fatal and stops the node (the command is replayed after restart).
+type StateMachine interface {
+	// LastApplied returns the last index whose effects are durable, persisted atomically
+	// with the state; 0 for an in-memory machine. It may lag (no-ops never reach Apply,
+	// entries are replayed), never lead.
+	LastApplied(ctx context.Context) (graft.Index, error)
+
+	// Apply applies command at index and persists index atomically with the state.
+	Apply(ctx context.Context, index graft.Index, command []byte) error
+}
