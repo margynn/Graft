@@ -13,7 +13,7 @@ import (
 
 // Driver runs a graft.Node. It holds only the public API and the lifecycle: the Node
 // lives in loop, the state machine in applier, the transport in receive and send.
-type Driver struct {
+type D struct {
 	proposec chan<- proposal
 	applied  atomic.Uint64 // last applied index; written only by the applier
 
@@ -36,7 +36,7 @@ func New(
 	transport Transport,
 	machine StateMachine,
 	opts ...Option,
-) (*Driver, error) {
+) (*D, error) {
 	o := defaults()
 	for _, opt := range opts {
 		opt(&o)
@@ -69,7 +69,7 @@ func New(
 	proposec := make(chan proposal)
 	applyc := make(chan []graft.Entry, applySize)
 
-	d := &Driver{
+	d := &D{
 		proposec: proposec,
 		applied:  atomic.Uint64{},
 		ctx:      ctx,
@@ -106,7 +106,7 @@ func New(
 
 // Propose appends data to the leader's log and returns its index. The entry is not yet
 // committed: use WaitApplied. Fails with *NotLeaderError on a node that does not lead.
-func (d *Driver) Propose(ctx context.Context, data []byte) (graft.Index, error) {
+func (d *D) Propose(ctx context.Context, data []byte) (graft.Index, error) {
 	p := proposal{data: data, reply: make(chan *graft.ProposalResult, 1)}
 	select {
 	case d.proposec <- p:
@@ -128,7 +128,7 @@ func (d *Driver) Propose(ctx context.Context, data []byte) (graft.Index, error) 
 }
 
 // WaitApplied blocks until index is applied to the state machine on this node.
-func (d *Driver) WaitApplied(ctx context.Context, index graft.Index) error {
+func (d *D) WaitApplied(ctx context.Context, index graft.Index) error {
 	t := time.NewTicker(time.Millisecond)
 	defer t.Stop()
 	for graft.Index(d.applied.Load()) < index {
@@ -145,10 +145,10 @@ func (d *Driver) WaitApplied(ctx context.Context, index graft.Index) error {
 
 // Done is closed on Stop or a fatal error. Call Stop to wait for goroutines and get the
 // cause.
-func (d *Driver) Done() <-chan struct{} { return d.ctx.Done() }
+func (d *D) Done() <-chan struct{} { return d.ctx.Done() }
 
 // Stop cancels every goroutine and waits for them. Returns the fatal error, if any.
-func (d *Driver) Stop() error {
+func (d *D) Stop() error {
 	d.cancel(nil) // no-op if a fatal error already cancelled
 	d.wg.Wait()
 	if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
@@ -158,7 +158,7 @@ func (d *Driver) Stop() error {
 }
 
 // spawn runs fn in a goroutine; an error is fatal and stops every goroutine.
-func (d *Driver) spawn(fn func(ctx context.Context) error) {
+func (d *D) spawn(fn func(ctx context.Context) error) {
 	d.wg.Go(func() {
 		if err := fn(d.ctx); err != nil {
 			d.cancel(err)
