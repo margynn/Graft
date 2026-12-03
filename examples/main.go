@@ -20,6 +20,7 @@ func startNode(nodeID graft.NodeID) (*driver.D, error) {
 	stateMachine, err := newStateMachine(fmt.Sprintf("fsm_%d", nodeID))
 	d, err := driver.New(
 		nodeID,
+		[]graft.NodeID{},
 		store,
 		transport,
 		stateMachine,

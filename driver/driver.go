@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,6 +33,7 @@ type proposal struct {
 // New restores the node from storage and starts it. Call Stop to release resources.
 func New(
 	id graft.NodeID,
+	peers []graft.NodeID,
 	storage Storage,
 	transport Transport,
 	machine StateMachine,
@@ -52,9 +54,13 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("machine last applied: %w", err)
 	}
+	// safety: remove id from peers
+	if i := slices.Index(peers, id); i >= 0 {
+		peers = slices.Delete(slices.Clone(peers), i, i+1)
+	}
 	node, err := graft.NewNode(
 		id,
-		[]graft.NodeID{},
+		peers,
 		graft.WithState(state),
 		// Applied implies committed: skips replaying the applied prefix and rejects a
 		// machine ahead of the log.
