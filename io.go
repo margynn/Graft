@@ -24,7 +24,9 @@ type Input interface {
 type Tick struct{}
 
 // Receive delivers a message from a peer.
-type Receive struct{ Envelope }
+type Receive struct {
+	Envelope
+}
 
 // Propose contains data sent to the cluster. Data must not be empty: an entry with empty
 // Data is a leader no-op, which the state machine skips.

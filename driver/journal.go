@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -22,66 +21,59 @@ func newJournal(s Storage) *journal {
 	return &journal{storage: s, next: 0}
 }
 
-// open replays every segment, in order, into the state NewNode restores, and positions
-// next after the last one.
+// open replays seg/0..seg/<last>, in order, into the state NewNode restores, and
+// positions next after the last one. A missing segment means storage broke its contract.
 func (j *journal) open(ctx context.Context) (graft.Persist, error) {
-	ns, err := j.segments(ctx)
+	n, err := j.count(ctx)
 	if err != nil {
 		return graft.Persist{}, err
 	}
-	segs := make([]graft.Persist, 0, len(ns))
-	for _, n := range ns {
-		data, err := j.storage.Get(ctx, segKey(n))
+	segs := make([]graft.Persist, 0, n)
+	for i := range n {
+		data, err := j.storage.Get(ctx, segKey(i))
 		if err != nil {
-			return graft.Persist{}, fmt.Errorf("storage get segment %d: %w", n, err)
+			return graft.Persist{}, fmt.Errorf("storage get segment %d: %w", i, err)
 		}
 		if data == nil {
-			return graft.Persist{}, fmt.Errorf("segment %d listed but absent", n)
+			return graft.Persist{}, fmt.Errorf("segment %d missing (last is %d)", i, n-1)
 		}
 		seg, err := decodeSegment(data)
 		if err != nil {
-			return graft.Persist{}, fmt.Errorf("decode segment %d: %w", n, err)
+			return graft.Persist{}, fmt.Errorf("decode segment %d: %w", i, err)
 		}
 		segs = append(segs, seg)
 	}
-	j.next = uint64(len(ns))
+	j.next = n
 	return build(segs)
 }
 
-// segments returns the stored segment numbers, sorted. They must be 0, 1, 2, ...: a gap
-// means storage broke its contract.
-func (j *journal) segments(ctx context.Context) ([]uint64, error) {
+// count returns the number of segments: the highest stored number + 1, 0 if none.
+func (j *journal) count(ctx context.Context) (uint64, error) {
 	keys, err := j.storage.List(ctx, segPrefix) // any order
 	if err != nil {
-		return nil, fmt.Errorf("storage list: %w", err)
+		return 0, fmt.Errorf("storage list: %w", err)
 	}
-	ns := make([]uint64, 0, len(keys))
+	var n uint64
 	for _, key := range keys {
-		n, err := parseSegKey(key)
+		i, err := parseSegKey(key)
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
-		ns = append(ns, n)
+		n = max(n, i+1)
 	}
-	slices.Sort(ns)
-	for i, n := range ns {
-		if n != uint64(i) {
-			return nil, fmt.Errorf("segment %d missing (found %d)", i, n)
-		}
-	}
-	return ns, nil
+	return n, nil
 }
 
-const segPrefix = "seg/"
+const (
+	segPrefix  = "seg/"
+	snapPrefix = "snap/"
+	metaKey    = "meta"
+)
 
 func segKey(n uint64) string { return fmt.Sprintf(segPrefix+"%016x", n) }
 
 func parseSegKey(key string) (uint64, error) {
-	hex, ok := strings.CutPrefix(key, segPrefix)
-	if !ok || len(hex) != 16 {
-		return 0, fmt.Errorf("invalid segment key %q", key)
-	}
-	n, err := strconv.ParseUint(hex, 16, 64)
+	n, err := strconv.ParseUint(strings.TrimPrefix(key, segPrefix), 16, 64)
 	if err != nil {
 		return 0, fmt.Errorf("invalid segment key %q: %w", key, err)
 	}

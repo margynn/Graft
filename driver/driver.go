@@ -207,14 +207,6 @@ func New(
 	return d, nil
 }
 
-func (d *Driver) spawn(fn func(ctx context.Context) error) {
-	d.wg.Go(func() {
-		if err := fn(d.ctx); err != nil {
-			d.cancel(err) // fatal: stops every goroutine, records why
-		}
-	})
-}
-
 // Stop cancels every goroutine and waits for them. Returns the fatal error, if any.
 func (d *Driver) Stop() error {
 	d.cancel(nil) // no-op if a fatal error already cancelled
@@ -231,6 +223,17 @@ func (d *Driver) Err() error {
 		return fmt.Errorf("driver: %w", err)
 	}
 	return nil
+}
+
+// Applied returns the index of the last entry applied to the state machine.
+func (d *Driver) Applied() graft.Index { return graft.Index(d.applied.Load()) }
+
+func (d *Driver) spawn(fn func(ctx context.Context) error) {
+	d.wg.Go(func() {
+		if err := fn(d.ctx); err != nil {
+			d.cancel(err) // fatal: stops every goroutine, records why
+		}
+	})
 }
 
 func (d *Driver) run(ctx context.Context) error {
@@ -289,9 +292,6 @@ func (d *Driver) commit(ctx context.Context, entries []graft.Entry) {
 	case <-ctx.Done():
 	}
 }
-
-// Applied returns the index of the last entry applied to the state machine.
-func (d *Driver) Applied() graft.Index { return graft.Index(d.applied.Load()) }
 
 // applier applies committed batches off the loop, so a slow state machine does not
 // delay ticks. Single goroutine: batches are applied in commit order.
