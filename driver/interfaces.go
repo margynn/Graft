@@ -27,9 +27,6 @@ type Storage interface {
 type Transport interface {
 	// Send delivers payload to node to. May block until ctx's deadline.
 	Send(ctx context.Context, to graft.NodeID, payload []byte) error
-
-	// Receive blocks until a payload arrives or ctx is done.
-	Receive(ctx context.Context) ([]byte, error)
 }
 
 // StateMachine applies committed commands, in log order, on every node.

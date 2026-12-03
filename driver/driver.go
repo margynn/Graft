@@ -16,6 +16,7 @@ import (
 // lives in loop, the state machine in applier, the transport in receive and send.
 type D struct {
 	proposec chan<- proposal
+	inbox    chan<- graft.Envelope
 	applied  atomic.Uint64 // last applied index; written only by the applier
 
 	// ctx is cancelled on Stop or on a fatal error (its cause).
@@ -77,6 +78,7 @@ func New(
 
 	d := &D{
 		proposec: proposec,
+		inbox:    inbox,
 		applied:  atomic.Uint64{},
 		ctx:      ctx,
 		cancel:   cancel,
@@ -104,14 +106,12 @@ func New(
 
 	d.spawn(l.run)
 	d.spawn(a.run)
-	d.spawn(func(ctx context.Context) error {
-		return receive(ctx, transport, inbox, o.tickInterval)
-	})
 	return d, nil
 }
 
-// Propose appends data to the leader's log and returns its index. The entry is not yet
-// committed: use WaitApplied. Fails with *NotLeaderError on a node that does not lead.
+// Propose appends data to the leader's log and returns its index. It is the application's
+// entry point; the transport uses Deliver. The entry is not yet committed: use
+// WaitApplied. Fails with *NotLeaderError on a node that does not lead.
 func (d *D) Propose(ctx context.Context, data []byte) (graft.Index, error) {
 	p := proposal{data: data, reply: make(chan *graft.ProposalResult, 1)}
 	select {
@@ -170,4 +170,29 @@ func (d *D) spawn(fn func(ctx context.Context) error) {
 			d.cancel(err)
 		}
 	})
+}
+
+// Deliver hands an inbound payload, sent by a peer's Transport.Send, to the node.
+// It is the receiving side of the transport: call it from the transport only (e.g. its
+// HTTP handler). Applications submit commands with Propose.
+//
+// Blocks while the inbox is full (backpressure to the sender). Returns an error if
+// payload is invalid, ctx is done, or the driver is stopped; the message is then dropped
+// (Raft resends).
+//
+// Security: a checksum rejects corrupted payloads, not forged ones. The transport must
+// authenticate peers (e.g. mTLS, private network) before calling Deliver.
+func (d *D) Deliver(ctx context.Context, payload []byte) error {
+	env, err := decodeEnvelope(payload)
+	if err != nil {
+		return fmt.Errorf("driver: deliver: %w", err)
+	}
+	select {
+	case d.inbox <- env:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("driver: deliver: %w", ctx.Err())
+	case <-d.ctx.Done():
+		return ErrStopped
+	}
 }

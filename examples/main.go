@@ -8,33 +8,58 @@ import (
 	"github.com/margynn/graft/driver"
 )
 
-func startNode(nodeID graft.NodeID) (*driver.D, error) {
+func startNode(
+	nodeID graft.NodeID,
+	peers []graft.NodeID,
+	transport *transport,
+) (*driver.D, error) {
 	store, err := newStore(fmt.Sprintf("log_%d", nodeID))
 	if err != nil {
 		return nil, err
 	}
-	transport, err := newTransport()
+	machine, err := newStateMachine(fmt.Sprintf("fsm_%d", nodeID))
 	if err != nil {
 		return nil, err
 	}
-	stateMachine, err := newStateMachine(fmt.Sprintf("fsm_%d", nodeID))
+
 	d, err := driver.New(
 		nodeID,
-		[]graft.NodeID{},
+		peers,
 		store,
 		transport,
-		stateMachine,
+		machine,
 	)
 	if err != nil {
 		return nil, err
 	}
+
 	return d, nil
 }
 
 func main() {
-	d, err := startNode(graft.NodeID(1))
+	peers := []graft.NodeID{
+		graft.NodeID(1),
+		graft.NodeID(2),
+		graft.NodeID(3),
+	}
+
+	transport, err := newTransport(peers)
 	if err != nil {
 		log.Fatal(err)
 	}
-	<-d.Done()
+
+	// Every address is known: start each node and serve it on its listener.
+	for _, id := range peers {
+		d, err := startNode(id, peers, transport)
+		if err != nil {
+			log.Fatal(err)
+		}
+		go func() {
+			if err := transport.serve(id, d); err != nil {
+				log.Fatal(err)
+			}
+		}()
+	}
+
+	select {}
 }
