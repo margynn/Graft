@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ type D struct {
 	proposec chan<- proposal
 	inbox    chan<- graft.Envelope
 	applied  atomic.Uint64 // last applied index; written only by the applier
+	log      *slog.Logger
 
 	// ctx is cancelled on Stop or on a fatal error (its cause).
 	ctx    context.Context
@@ -80,6 +82,7 @@ func New(
 		proposec: proposec,
 		inbox:    inbox,
 		applied:  atomic.Uint64{},
+		log:      o.logger.With(slog.Uint64("node", uint64(id))),
 		ctx:      ctx,
 		cancel:   cancel,
 		wg:       sync.WaitGroup{},
@@ -98,7 +101,7 @@ func New(
 		mailboxes: make(map[graft.NodeID]chan<- graft.Envelope),
 		newSender: func(to graft.NodeID, mailbox <-chan graft.Envelope) {
 			d.spawn(func(ctx context.Context) error {
-				return send(ctx, transport, to, mailbox, o.sendTimeout)
+				return send(ctx, transport, to, mailbox, o.sendTimeout, d.log)
 			})
 		},
 	}
@@ -106,6 +109,7 @@ func New(
 
 	d.spawn(l.run)
 	d.spawn(a.run)
+	d.log.Info("driver started", slog.Uint64("applied", uint64(index)))
 	return d, nil
 }
 
@@ -167,6 +171,7 @@ func (d *D) Stop() error {
 func (d *D) spawn(fn func(ctx context.Context) error) {
 	d.wg.Go(func() {
 		if err := fn(d.ctx); err != nil {
+			d.log.Error("driver stopped: fatal error", slog.Any("err", err))
 			d.cancel(err)
 		}
 	})
@@ -185,6 +190,7 @@ func (d *D) spawn(fn func(ctx context.Context) error) {
 func (d *D) Deliver(ctx context.Context, payload []byte) error {
 	env, err := decodeEnvelope(payload)
 	if err != nil {
+		d.log.Warn("invalid payload dropped", slog.Any("err", err))
 		return fmt.Errorf("driver: deliver: %w", err)
 	}
 	select {

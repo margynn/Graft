@@ -1,6 +1,9 @@
 package driver
 
-import "time"
+import (
+	"log/slog"
+	"time"
+)
 
 // Buffer sizes: internal tuning, not exposed.
 const (
@@ -15,18 +18,25 @@ type Option func(*options)
 type options struct {
 	tickInterval time.Duration
 	sendTimeout  time.Duration
+	logger       *slog.Logger
 }
 
 func defaults() options {
 	return options{
 		tickInterval: 100 * time.Millisecond,
 		sendTimeout:  150 * time.Millisecond,
+		logger:       slog.New(slog.DiscardHandler),
 	}
 }
 
 // WithTickInterval sets the duration of one logical tick.
 func WithTickInterval(tick time.Duration) Option {
 	return func(o *options) { o.tickInterval = tick }
+}
+
+// WithLogger sets the driver's logger. Default: discard.
+func WithLogger(l *slog.Logger) Option {
+	return func(o *options) { o.logger = l }
 }
 
 // WithSendTimeout bounds each Transport.Send.

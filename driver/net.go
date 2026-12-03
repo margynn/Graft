@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/margynn/graft"
@@ -14,6 +15,7 @@ func send(
 	to graft.NodeID,
 	mailbox <-chan graft.Envelope,
 	timeout time.Duration,
+	log *slog.Logger,
 ) error {
 	for {
 		select {
@@ -22,7 +24,9 @@ func send(
 
 		case env := <-mailbox:
 			sctx, cancel := context.WithTimeout(ctx, timeout)
-			_ = t.Send(sctx, to, encodeEnvelope(env))
+			if err := t.Send(sctx, to, encodeEnvelope(env)); err != nil {
+				log.Debug("send failed", slog.Uint64("to", uint64(to)), slog.Any("err", err))
+			}
 			cancel()
 		}
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"log/slog"
 
 	"github.com/margynn/graft"
 	"github.com/margynn/graft/driver"
@@ -28,6 +29,7 @@ func startNode(
 		store,
 		transport,
 		machine,
+		driver.WithLogger(slog.Default()),
 	)
 	if err != nil {
 		return nil, err
