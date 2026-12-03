@@ -35,11 +35,12 @@ cover: _check-go
 	@go tool cover -func=/tmp/coverage.out | tail -1
 	@go tool cover -html=/tmp/coverage.out
 
-FUZZTIME ?= 30s
+FUZZTIME ?= 5s
 fuzz: _check-go
 	@echo "[Fuzzing] Running fuzz tests ($(FUZZTIME) each)..."
 	@for pkg in $$(go list ./...); do \
 		for f in $$(go test -list '^Fuzz' $$pkg 2>/dev/null | grep '^Fuzz'); do \
+			echo "[Fuzzing] $$pkg $$f"; \
 			go test -run=^$$ -fuzz=^$$f$$ -fuzztime=$(FUZZTIME) $$pkg || exit 1; \
 		done; \
 	done

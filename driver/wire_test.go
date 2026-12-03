@@ -210,14 +210,47 @@ func TestEncodeEnvelopeNilMessagePanics(t *testing.T) {
 	encodeEnvelope(env(nil))
 }
 
-// Invariant on arbitrary input: decode never panics, and whatever it accepts survives a
-// round trip unchanged.
+// Invariant on generated messages: every valid envelope decodes, unchanged. Catches a
+// field forgotten, swapped or shifted on either side.
+func FuzzEnvelopeRoundTrip(f *testing.F) {
+	for typ := graft.MsgInvalid + 1; typ <= graft.MsgTimeoutNow; typ++ {
+		f.Add(
+			uint8(typ),
+			uint64(1),
+			uint64(2),
+			uint64(3),
+			uint64(4),
+			uint64(5),
+			uint64(6),
+			true,
+			[]byte("x"),
+		)
+	}
+	f.Fuzz(func(t *testing.T, typ uint8, from, to, a, b, c, d uint64, ok bool, data []byte) {
+		m := message(graft.MessageType(typ), a, b, c, d, ok, data)
+		if m == nil {
+			return
+		}
+		want := graft.Envelope{From: graft.NodeID(from), To: graft.NodeID(to), Message: m}
+		got, err := decodeEnvelope(encodeEnvelope(want))
+		if err != nil {
+			t.Fatalf("valid %T rejected: %v", m, err)
+		}
+		if !reflect.DeepEqual(normalize(got), normalize(want)) {
+			t.Fatalf("got %+v (%+v), want %+v (%+v)", got, got.Message, want, want.Message)
+		}
+	})
+}
+
+// Invariant on arbitrary bodies, behind a valid checksum so the fuzzer reaches the
+// parser: decode never panics, and whatever it accepts survives a round trip unchanged.
 func FuzzDecodeEnvelope(f *testing.F) {
 	for _, e := range envelopes {
-		f.Add(encodeEnvelope(e))
+		b := encodeEnvelope(e)
+		f.Add(b[:len(b)-4]) // seed without checksum
 	}
-	f.Fuzz(func(t *testing.T, b []byte) {
-		e, err := decodeEnvelope(b)
+	f.Fuzz(func(t *testing.T, body []byte) {
+		e, err := decodeEnvelope(appendIntegrityChecksum(body))
 		if err != nil {
 			return
 		}
@@ -229,6 +262,51 @@ func FuzzDecodeEnvelope(f *testing.F) {
 			t.Fatalf("got %+v, want %+v", got, e)
 		}
 	})
+}
+
+// message builds a message of type typ from fuzzed values, nil for an unknown type.
+func message(typ graft.MessageType, a, b, c, d uint64, ok bool, data []byte) graft.Message {
+	switch typ {
+	case graft.MsgRequestVote:
+		return &graft.RequestVote{
+			Term:         graft.Term(a),
+			LastLogIndex: graft.Index(b),
+			LastLogTerm:  graft.Term(c),
+		}
+	case graft.MsgRequestVoteResponse:
+		return &graft.RequestVoteResponse{Term: graft.Term(a), VoteGranted: ok}
+	case graft.MsgPreVote:
+		return &graft.PreVote{
+			Term:         graft.Term(a),
+			LastLogIndex: graft.Index(b),
+			LastLogTerm:  graft.Term(c),
+		}
+	case graft.MsgPreVoteResponse:
+		return &graft.PreVoteResponse{Term: graft.Term(a), VoteGranted: ok}
+	case graft.MsgAppendEntries:
+		m := &graft.AppendEntries{
+			Term:         graft.Term(a),
+			PrevLogIndex: graft.Index(b),
+			PrevLogTerm:  graft.Term(c),
+			LeaderCommit: graft.Index(d),
+		}
+		if ok {
+			m.Entries = []graft.Entry{{Index: graft.Index(b + 1), Term: graft.Term(a), Data: data}}
+		}
+		return m
+	case graft.MsgAppendEntriesResponse:
+		return &graft.AppendEntriesResponse{
+			Term:          graft.Term(a),
+			Success:       ok,
+			MatchIndex:    graft.Index(b),
+			ConflictTerm:  graft.Term(c),
+			ConflictIndex: graft.Index(d),
+		}
+	case graft.MsgTimeoutNow:
+		return &graft.TimeoutNow{Term: graft.Term(a)}
+	default:
+		return nil
+	}
 }
 
 // raw encodes version as uvarint followed by vs as uvarints, without checksum.
