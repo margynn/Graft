@@ -18,6 +18,11 @@ type command struct {
 	Value []byte `json:"value,omitempty"`
 }
 
+func (c *command) encode() []byte {
+	data, _ := json.Marshal(c)
+	return data
+}
+
 // stateMachine is a KV store. Each Apply rewrites the whole state (data and index)
 // atomically, so the index is persisted with its effects.
 type stateMachine struct {

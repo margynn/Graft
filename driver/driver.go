@@ -57,6 +57,7 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("machine last applied: %w", err)
 	}
+
 	// safety: remove id from peers
 	if i := slices.Index(peers, id); i >= 0 {
 		peers = slices.Delete(slices.Clone(peers), i, i+1)
@@ -65,8 +66,6 @@ func New(
 		id,
 		peers,
 		graft.WithState(state),
-		// Applied implies committed: skips replaying the applied prefix and rejects a
-		// machine ahead of the log.
 		graft.WithCommitIndex(index),
 	)
 	if err != nil {

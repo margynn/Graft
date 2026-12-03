@@ -40,7 +40,7 @@ func newTransport(peers []graft.NodeID) (*transport, error) {
 
 // Send implements [driver.Transport].
 func (t *transport) Send(ctx context.Context, to graft.NodeID, payload []byte) error {
-	url := t.nodes[to] + "/raft"
+	url := "http://" + t.nodes[to] + "/raft"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("request: %w", err)

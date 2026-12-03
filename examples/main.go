@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"log/slog"
+	"time"
 
 	"github.com/margynn/graft"
 	"github.com/margynn/graft/driver"
@@ -39,12 +41,8 @@ func startNode(
 }
 
 func main() {
-	peers := []graft.NodeID{
-		graft.NodeID(1),
-		graft.NodeID(2),
-		graft.NodeID(3),
-	}
-
+	peers := []graft.NodeID{1, 2, 3}
+	drivers := map[graft.NodeID]*driver.D{}
 	transport, err := newTransport(peers)
 	if err != nil {
 		log.Fatal(err)
@@ -56,11 +54,24 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		drivers[id] = d
 		go func() {
 			if err := transport.serve(id, d); err != nil {
 				log.Fatal(err)
 			}
 		}()
+	}
+
+	time.Sleep(2 * time.Second)
+
+	for _, d := range drivers {
+		cmd := command{
+			Op:    "put",
+			Key:   "X",
+			Value: []byte{123},
+		}
+		id, err := d.Propose(context.Background(), cmd.encode())
+		log.Print(id, err)
 	}
 
 	select {}
