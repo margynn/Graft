@@ -35,8 +35,8 @@ type Transport interface {
 // StateMachine applies committed commands, in log order, on every node.
 //
 // Apply must be deterministic and persist index atomically with its effects. Business
-// failures (key not found, CAS mismatch) belong in the provider, thay are indexed
-// by the index; a returned error is fatal and stops the node (the command is replayed after restart).
+// failures (key not found, CAS mismatch) belong in the machine, keyed by index; a
+// returned error is fatal and stops the node (the command is replayed after restart).
 type StateMachine interface {
 	// LastApplied returns the last index whose effects are durable, persisted atomically
 	// with the state; 0 for an in-memory machine. It may lag (no-ops never reach Apply,

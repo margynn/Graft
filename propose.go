@@ -8,7 +8,6 @@ import "slices"
 // can tell the two apart.
 func (n *nodeState) onPropose(p *Propose) []Output {
 	l, ok := n.role.(*leader)
-	// TODO: authorize emtpy data
 	if !ok || len(p.Data) == 0 || l.transferee != None {
 		res := &ProposalResult{
 			ID:       p.ID,

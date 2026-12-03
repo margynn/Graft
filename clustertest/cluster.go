@@ -238,6 +238,7 @@ func (c *C) crashes() error {
 func (c *C) Propose(id graft.NodeID) (*graft.ProposalResult, error) {
 	if _, ok := c.crashed[id]; ok {
 		return &graft.ProposalResult{
+			ID:       0,
 			Accepted: false,
 			Index:    0,
 			Term:     0,
@@ -245,6 +246,7 @@ func (c *C) Propose(id graft.NodeID) (*graft.ProposalResult, error) {
 		}, nil
 	}
 	out, err := c.step(id, &graft.Propose{
+		ID:   0,
 		Data: randomBytes(c.rng, 32),
 	})
 	if err != nil {

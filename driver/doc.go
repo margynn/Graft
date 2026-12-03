@@ -1,11 +1,12 @@
-// Driver package provide the interface to run a Raft node.
+// Package driver runs a graft.Node: it performs its storage, transport and state machine
+// I/O.
 //
 // The core (graft.Node) is pure and synchronous; the driver performs its I/O. One rule
 // drives everything: the loop never waits on the network, only on its own durable I/O.
 //
 // Goroutines:
-//   - run: the only owner of the Node. Steps ticks and inbound messages, then performs
-//     the outputs: persist first (one Put), then send and commit.
+//   - run: the only owner of the Node. Steps ticks, inbound messages and proposals, then
+//     performs the outputs: persist first (one Put), then send and commit.
 //   - receive: reads the transport, decodes, feeds the inbox.
 //   - applier: applies committed entries to the state machine, in commit order.
 //   - one sender per peer: drains its mailbox into the transport, with a timeout.
@@ -30,9 +31,4 @@
 //
 // Errors: storage and state machine errors are fatal (they stop every goroutine, Stop
 // returns the cause). Transport and codec errors never are: the message is dropped.
-
-// driver runs a graft.Node: it performs storage, transport and state machine I/O.
-//
-// driver is only the public API and the lifecycle: the Node lives in loop, the state
-// machine in applier, the transport in the receive and send goroutines.
 package driver

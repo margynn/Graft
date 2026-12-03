@@ -9,7 +9,12 @@ import (
 )
 
 // receive reads the transport, decodes and feeds inbox. retry paces a failing transport.
-func receive(ctx context.Context, t Transport, inbox chan<- graft.Envelope, retry time.Duration) error {
+func receive(
+	ctx context.Context,
+	t Transport,
+	inbox chan<- graft.Envelope,
+	retry time.Duration,
+) error {
 	for {
 		payload, err := t.Receive(ctx)
 		if ctx.Err() != nil {

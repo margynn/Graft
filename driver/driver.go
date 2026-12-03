@@ -5,22 +5,25 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/margynn/graft"
 )
 
-type driver struct {
+// Driver runs a graft.Node. It holds only the public API and the lifecycle: the Node
+// lives in loop, the state machine in applier, the transport in receive and send.
+type Driver struct {
 	proposec chan<- proposal
-	applied  func() graft.Index // read-only view of the applier's counter
+	applied  atomic.Uint64 // last applied index; written only by the applier
 
-	// Lifecycle: ctx is cancelled on Stop or on a fatal error (its cause).
+	// ctx is cancelled on Stop or on a fatal error (its cause).
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 	wg     sync.WaitGroup
 }
 
-// proposal is a Propose call handed to the loop.
+// proposal is a Propose call handed to the loop. reply is buffered: the loop never blocks.
 type proposal struct {
 	data  []byte
 	reply chan *graft.ProposalResult
@@ -33,7 +36,12 @@ func New(
 	transport Transport,
 	machine StateMachine,
 	opts ...Option,
-) (*driver, error) {
+) (*Driver, error) {
+	o := defaults()
+	for _, opt := range opts {
+		opt(&o)
+	}
+
 	ctx := context.Background()
 	journal := newJournal(storage)
 	state, err := journal.open(ctx)
@@ -48,55 +56,45 @@ func New(
 		id,
 		[]graft.NodeID{},
 		graft.WithState(state),
-		// Applied implies committed: skips replaying
-		// the applied prefix and rejects a machine ahead of the log.
+		// Applied implies committed: skips replaying the applied prefix and rejects a
+		// machine ahead of the log.
 		graft.WithCommitIndex(index),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("node: %w", err)
 	}
 
-	o := options{
-		tickInterval: 100 * time.Millisecond,
-		sendTimeout:  150 * time.Millisecond,
-		inboxSize:    512,
-		mailboxSize:  4,
-		applySize:    64,
-	}
-	for _, opt := range opts {
-		opt(&o)
-	}
-
 	ctx, cancel := context.WithCancelCause(ctx)
-	inbox := make(chan graft.Envelope, o.inboxSize)
+	inbox := make(chan graft.Envelope, inboxSize)
 	proposec := make(chan proposal)
-	applyc := make(chan []graft.Entry, o.applySize)
+	applyc := make(chan []graft.Entry, applySize)
 
-	d := &driver{
+	d := &Driver{
 		proposec: proposec,
+		applied:  atomic.Uint64{},
 		ctx:      ctx,
 		cancel:   cancel,
+		wg:       sync.WaitGroup{},
 	}
+	d.applied.Store(uint64(index))
+
 	l := &loop{
-		node:        node,
-		journal:     journal,
-		tick:        o.tickInterval,
-		inbox:       inbox,
-		proposec:    proposec,
-		applyc:      applyc,
-		mailboxes:   make(map[graft.NodeID]chan graft.Envelope),
-		mailboxSize: o.mailboxSize,
-		newSender: func(id graft.NodeID, mailbox <-chan graft.Envelope) {
+		node:      node,
+		journal:   journal,
+		tick:      o.tickInterval,
+		inbox:     inbox,
+		proposec:  proposec,
+		applyc:    applyc,
+		nextID:    0,
+		inflight:  make(map[uint64]chan<- *graft.ProposalResult),
+		mailboxes: make(map[graft.NodeID]chan<- graft.Envelope),
+		newSender: func(to graft.NodeID, mailbox <-chan graft.Envelope) {
 			d.spawn(func(ctx context.Context) error {
-				return send(ctx, transport, id, mailbox, o.sendTimeout)
+				return send(ctx, transport, to, mailbox, o.sendTimeout)
 			})
 		},
-		nextID:   0,
-		inflight: make(map[uint64]chan<- *graft.ProposalResult),
 	}
-	a := &applier{machine: machine, applyc: applyc}
-	a.applied.Store(uint64(index))
-	d.applied = func() graft.Index { return graft.Index(a.applied.Load()) }
+	a := &applier{machine: machine, applyc: applyc, applied: &d.applied}
 
 	d.spawn(l.run)
 	d.spawn(a.run)
@@ -106,71 +104,64 @@ func New(
 	return d, nil
 }
 
-// Stop cancels every goroutine and waits for them. Returns the fatal error, if any.
-func (d *driver) Stop() error {
-	d.cancel(nil) // no-op if a fatal error already cancelled
-	d.wg.Wait()
-	return d.Err()
+// Propose appends data to the leader's log and returns its index. The entry is not yet
+// committed: use WaitApplied. Fails with *NotLeaderError on a node that does not lead.
+func (d *Driver) Propose(ctx context.Context, data []byte) (graft.Index, error) {
+	p := proposal{data: data, reply: make(chan *graft.ProposalResult, 1)}
+	select {
+	case d.proposec <- p:
+	case <-ctx.Done():
+		return 0, fmt.Errorf("driver: propose: %w", ctx.Err())
+	case <-d.ctx.Done():
+		return 0, ErrStopped
+	}
+
+	select {
+	case res := <-p.reply:
+		if !res.Accepted {
+			return 0, &NotLeaderError{Leader: res.Leader}
+		}
+		return res.Index, nil
+	case <-d.ctx.Done():
+		return 0, ErrStopped
+	}
 }
 
-// Done is closed on Stop or a fatal error. Goroutines may still be running: Stop waits.
-func (d *driver) Done() <-chan struct{} { return d.ctx.Done() }
+// WaitApplied blocks until index is applied to the state machine on this node.
+func (d *Driver) WaitApplied(ctx context.Context, index graft.Index) error {
+	t := time.NewTicker(time.Millisecond)
+	defer t.Stop()
+	for graft.Index(d.applied.Load()) < index {
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			return fmt.Errorf("driver: wait applied: %w", ctx.Err())
+		case <-d.ctx.Done():
+			return ErrStopped
+		}
+	}
+	return nil
+}
 
-// Err returns the fatal error that stopped the driver, or nil.
-func (d *driver) Err() error {
+// Done is closed on Stop or a fatal error. Call Stop to wait for goroutines and get the
+// cause.
+func (d *Driver) Done() <-chan struct{} { return d.ctx.Done() }
+
+// Stop cancels every goroutine and waits for them. Returns the fatal error, if any.
+func (d *Driver) Stop() error {
+	d.cancel(nil) // no-op if a fatal error already cancelled
+	d.wg.Wait()
 	if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
 		return fmt.Errorf("driver: %w", err)
 	}
 	return nil
 }
 
-func (d *driver) spawn(fn func(ctx context.Context) error) {
+// spawn runs fn in a goroutine; an error is fatal and stops every goroutine.
+func (d *Driver) spawn(fn func(ctx context.Context) error) {
 	d.wg.Go(func() {
 		if err := fn(d.ctx); err != nil {
-			d.cancel(err) // fatal: stops every goroutine, records why
+			d.cancel(err)
 		}
 	})
-}
-
-// Propose submits a command to the cluster.
-func (d *driver) Propose(ctx context.Context, data []byte) (graft.Index, error) {
-	prop := proposal{
-		data:  data,
-		reply: make(chan *graft.ProposalResult, 1),
-	}
-	select {
-	case d.proposec <- prop:
-	case <-ctx.Done():
-		return 0, ctx.Err()
-
-	case <-d.ctx.Done():
-		return 0, d.ctx.Err()
-	}
-
-	select {
-	case res := <-prop.reply:
-		if !res.Accepted {
-			return 0, &NotLeaderError{Leader: res.Leader}
-		}
-		return res.Index, nil
-
-	case <-d.ctx.Done():
-		return 0, ErrStopped
-	}
-}
-
-// WaitApplied blocks until index is applied on this node.
-func (d *driver) WaitApplied(ctx context.Context, index graft.Index) error {
-	t := time.NewTicker(time.Millisecond)
-	defer t.Stop()
-	for d.applied() < index {
-		select {
-		case <-t.C:
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-d.ctx.Done():
-			return ErrStopped
-		}
-	}
-	return nil
 }

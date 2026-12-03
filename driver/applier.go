@@ -13,7 +13,7 @@ import (
 type applier struct {
 	machine StateMachine
 	applyc  <-chan []graft.Entry
-	applied atomic.Uint64 // last applied index; written only here
+	applied *atomic.Uint64 // written only here; read by Driver.WaitApplied
 }
 
 // run applies batches in commit order (single goroutine).
