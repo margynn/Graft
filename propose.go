@@ -8,28 +8,22 @@ import "slices"
 // can tell the two apart.
 func (n *nodeState) onPropose(p *Propose) []Output {
 	l, ok := n.role.(*leader)
-	if !ok || len(p.Data) == 0 {
-		return []Output{
-			&ProposalResult{
-				Term:     0,
-				Accepted: false,
-				Leader:   n.lead,
-				Transfer: false,
-				Index:    0,
-			},
+	// TODO: authorize emtpy data
+	if !ok || len(p.Data) == 0 || l.transferee != None {
+		res := &ProposalResult{
+			ID:       p.ID,
+			Accepted: false,
+			Leader:   n.lead,
+			Index:    0,
+			Term:     0,
 		}
-	}
-	if l.transferee != None {
-		return []Output{
-			&ProposalResult{
-				Term:     0,
-				Accepted: false,
-				Transfer: true,
-				Leader:   n.lead,
-				Index:    0,
-			},
+		// Optimistically redirect to the transferee
+		if ok && l.transferee != None {
+			res.Leader = l.transferee
 		}
+		return []Output{res}
 	}
+
 	e := Entry{
 		Data:  p.Data,
 		Term:  n.persistent.currentTerm,
@@ -39,11 +33,11 @@ func (n *nodeState) onPropose(p *Propose) []Output {
 	n.advanceCommit() // single-node cluster: commits right away
 	result := []Output{
 		&ProposalResult{
+			ID:       p.ID,
 			Accepted: true,
-			Transfer: false,
+			Leader:   n.id,
 			Index:    e.Index,
 			Term:     e.Term,
-			Leader:   n.id,
 		},
 	}
 	sends := n.heartbeat()

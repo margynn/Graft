@@ -31,6 +31,7 @@ type Receive struct {
 // Propose contains data sent to the cluster. Data must not be empty: an entry with empty
 // Data is a leader no-op, which the state machine skips.
 type Propose struct {
+	ID   uint64
 	Data []byte
 }
 
@@ -79,8 +80,8 @@ type Send struct {
 // known leader to redirect to (None if unknown); Leader equal to the node that rejected
 // means the leader itself rejected the proposal (empty Data).
 type ProposalResult struct {
+	ID       uint64
 	Accepted bool
-	Transfer bool
 	Index    Index
 	Term     Term
 	Leader   NodeID

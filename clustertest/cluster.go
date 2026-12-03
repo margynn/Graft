@@ -239,7 +239,6 @@ func (c *C) Propose(id graft.NodeID) (*graft.ProposalResult, error) {
 	if _, ok := c.crashed[id]; ok {
 		return &graft.ProposalResult{
 			Accepted: false,
-			Transfer: false,
 			Index:    0,
 			Term:     0,
 			Leader:   graft.None,

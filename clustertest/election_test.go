@@ -241,7 +241,7 @@ func TestTransferFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Accepted || !res.Transfer {
+	if res.Accepted {
 		t.Fatalf("proposal during transfer: %+v, want rejected", res)
 	}
 
