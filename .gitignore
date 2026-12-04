@@ -1,8 +1,4 @@
-*.json
-*.db
-*.key
-*.csr
-*.pem
 *.log
-build/
+*.test
+*.out
 .DS_Store

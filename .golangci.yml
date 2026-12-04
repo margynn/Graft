@@ -1,0 +1,151 @@
+version: "2"
+issues:
+  max-same-issues: 50
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+    - golines
+  settings:
+    gofumpt:
+      module-path: github.com/margynn/graft
+    goimports:
+      local-prefixes:
+        - github.com/margynn/graft
+    golines:
+      max-len: 100
+      shorten-comments: true
+  exclusions:
+    paths:
+      - legacy
+linters:
+  default: none
+  enable:
+    # --- Correctness ---
+    - asasalint # []any passed as any in variadic
+    - bidichk # dangerous unicode sequences
+    - copyloopvar # loop variable copy
+    - durationcheck # two durations multiplied
+    - errcheck # unchecked errors
+    - errorlint # error wrapping (errors.Is/As)
+    - exhaustruct_v5 # every field of graft structs set explicitly
+    - exhaustive # exhaustive enum switches
+    - govet # suspicious constructs
+    - makezero # slice declared with non-zero length then appended
+    - nilerr # nil returned when err != nil
+    - nilnesserr # err != nil check returns a different nil error
+    - reassign # package variable reassignment
+    - staticcheck # comprehensive static analysis
+    - unconvert # unnecessary conversions
+    - unused # unused code
+    - wastedassign # wasted assignments
+    # --- Style ---
+    - asciicheck # non-ASCII identifiers
+    - decorder # declaration order
+    - dupword # duplicate words
+    - errname # sentinel error / error type naming
+    - gochecknoinits # no init functions
+    - gocheckcompilerdirectives # valid //go: directives
+    - gochecksumtype # exhaustive sum types
+    - gocritic # bugs, perf, style
+    - godot # comments end with a period
+    - godox # TODO/FIXME
+    - iface # interface pollution
+    - inamedparam # named interface method params
+    - ineffassign # ineffectual assignments
+    - interfacebloat # too many interface methods
+    - intrange # integer range loops
+    - iotamixing # iota mixed with non-iota
+    - misspell # misspelled English words
+    - modernize # modern Go idioms
+    - nakedret # naked returns
+    - nilnil # nil error with nil value
+    - predeclared # shadowed predeclared identifiers
+    - recvcheck # receiver type consistency
+    - whitespace # unnecessary newlines
+    # --- Complexity ---
+    - cyclop
+    - gocognit
+    - gocyclo
+    - maintidx
+    - nestif
+    # --- Performance ---
+    - prealloc
+    # --- Tests ---
+    - paralleltest
+    - testableexamples
+    - thelper
+    - tparallel
+    - usetesting
+    # --- Misc ---
+    - depguard # forbid unsafe
+    - dupl # duplicated code
+    - gosec # security
+    - lll # long lines
+    - nolintlint # ill-formed nolint directives
+    - wrapcheck # wrap errors from external packages
+  settings:
+    cyclop:
+      max-complexity: 25
+      package-average: 10
+    depguard:
+      rules:
+        no-unsafe:
+          deny:
+            - pkg: unsafe
+              desc: unsafe is forbidden
+    exhaustive:
+      default-signifies-exhaustive: true
+    exhaustruct_v5:
+      enforce-patterns:
+        - ^github\.com/margynn/graft(/.*)?\..+$
+    gocognit:
+      min-complexity: 50
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+        - experimental
+        - opinionated
+      disabled-checks:
+        - unnamedResult
+        - whyNoLint
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+      settings:
+        shadow:
+          strict: true
+    interfacebloat:
+      max: 20
+    nakedret:
+      max-func-lines: 0
+    staticcheck:
+      checks:
+        - all
+    wrapcheck:
+      ignore-package-globs:
+        - github.com/margynn/graft/*
+  exclusions:
+    generated: lax
+    paths:
+      - legacy
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - dupl
+          - exhaustruct_v5
+          - errcheck
+          - gocritic
+          - gosec
+          - wrapcheck
+      - linters:
+          - govet
+        text: 'shadow: declaration of "(err|ok)" shadows declaration at'

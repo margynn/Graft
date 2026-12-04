@@ -1,0 +1,253 @@
+package graft
+
+import (
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+)
+
+// NodeID identifies a node. Chosen by the caller; must never be reused in a cluster.
+type NodeID uint64
+
+// None is the zero NodeID: no vote, no known leader.
+const None NodeID = 0
+
+// ElectionTicks is the base election timeout, randomized in [ElectionTicks, 2*ElectionTicks).
+// One tick is one leader heartbeat interval; the I/O layer maps it to a real duration.
+const ElectionTicks = 10
+
+// Errors returned by NewNode.
+var (
+	ErrInvalidID      = errors.New("graft: invalid node id")
+	ErrInvalidPeers   = errors.New("graft: invalid peers")
+	ErrInvalidEntries = errors.New("graft: invalid entries")
+)
+
+// Node is a Raft node. Not safe for concurrent use.
+type Node struct {
+	s *nodeState
+}
+
+// Option configures NewNode.
+type Option func(*options)
+
+type options struct {
+	persist Persist
+	seed    uint64
+	commit  Index
+}
+
+// WithSeed makes the randomized election timeouts deterministic. Default: 0.
+func WithSeed(seed uint64) Option {
+	return func(o *options) { o.seed = seed }
+}
+
+// WithState restores the last persisted Persist after a restart. Entries must start at
+// index 1 and be contiguous. The slice is cloned.
+func WithState(s Persist) Option {
+	return func(o *options) {
+		s.Entries = slices.Clone(s.Entries)
+		o.persist = s
+	}
+}
+
+// WithAppliedIndex restores the state machine's last applied index after a restart. It is
+// used as the commit floor (applied implies committed), so entries up to it are not
+// committed again. It must not exceed the last restored entry.
+func WithAppliedIndex(index Index) Option {
+	return func(o *options) { o.commit = index }
+}
+
+// NewNode returns a follower. peers lists the other cluster members (id excluded).
+// Without options, it starts at term 0 with an empty log.
+func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if err := validateMembers(id, peers); err != nil {
+		return nil, err
+	}
+	if err := o.validateRestore(); err != nil {
+		return nil, err
+	}
+	s := newNodeState(id, peers, o.seed)
+	s.volatile.commitIndex = o.commit
+	s.persistent = persistentState{
+		log:         raftLog{entries: o.persist.Entries, written: 0},
+		currentTerm: o.persist.Term,
+		votedFor:    o.persist.VotedFor,
+	}
+	return &Node{s: s}, nil
+}
+
+// validateMembers checks id is not None and peers holds distinct ids, none None or id.
+func validateMembers(id NodeID, peers []NodeID) error {
+	if id == None {
+		return fmt.Errorf("%w: %d is reserved (None)", ErrInvalidID, id)
+	}
+	seen := map[NodeID]bool{id: true}
+	for _, p := range peers {
+		if p == None || seen[p] {
+			return fmt.Errorf("%w: %d is None, self or duplicated", ErrInvalidPeers, p)
+		}
+		seen[p] = true
+	}
+	return nil
+}
+
+// validateRestore checks the restored log is contiguous from 1, with terms non-decreasing
+// and not above the hard state, and the commit index within it.
+func (o *options) validateRestore() error {
+	for i, e := range o.persist.Entries {
+		if e.Index != Index(i+1) ||
+			(i > 0 && e.Term < o.persist.Entries[i-1].Term) ||
+			e.Term > o.persist.Term {
+			return fmt.Errorf(
+				"%w: entry %d (index %d, term %d)",
+				ErrInvalidEntries,
+				i,
+				e.Index,
+				e.Term,
+			)
+		}
+	}
+	if last := Index(len(o.persist.Entries)); o.commit > last {
+		return fmt.Errorf("%w: commit %d beyond last entry %d", ErrInvalidEntries, o.commit, last)
+	}
+	return nil
+}
+
+// Step feeds one Input and returns the Outputs to perform. Every PersistState must be on
+// stable storage before any Send that follows it; Steps may be batched (see Output).
+func (n *Node) Step(in Input) []Output {
+	return n.s.step(in)
+}
+
+// Role returns the current role.
+func (n *Node) Role() Role {
+	return n.s.role.kind()
+}
+
+// Leader returns the known leader of the current term, or None.
+func (n *Node) Leader() NodeID {
+	return n.s.lead
+}
+
+// nodeState is the state of a single Raft node (Figure 2).
+type nodeState struct {
+	rng             *rand.Rand
+	role            role
+	peers           peers
+	persistent      persistentState
+	volatile        volatileState
+	id              NodeID
+	lead            NodeID
+	elapsed         int // ticks since last election timer reset
+	electionTimeout int // randomized at each reset (§5.2)
+}
+
+// persistentState is updated on stable storage before responding to RPCs (Figure 2).
+type persistentState struct {
+	log         raftLog
+	currentTerm Term
+	votedFor    NodeID
+}
+
+// volatileState is held in memory on all servers (Figure 2). lastApplied is tracked by
+// the caller, which applies entries on Commit.
+type volatileState struct {
+	commitIndex Index
+}
+
+// newNodeState returns a follower at term 0. seed makes timeouts deterministic.
+func newNodeState(id NodeID, peers []NodeID, seed uint64) *nodeState {
+	n := &nodeState{
+		id:    id,
+		peers: newPeers(peers),
+		role:  &follower{},
+		// Timing jitter, not security.
+		rng: rand.New(rand.NewPCG(seed, uint64(id))), //nolint:gosec // see above
+		persistent: persistentState{
+			log:         raftLog{entries: nil, written: 0},
+			currentTerm: 0,
+			votedFor:    None,
+		},
+		volatile:        volatileState{commitIndex: 0},
+		lead:            None,
+		elapsed:         0,
+		electionTimeout: 0,
+	}
+	n.resetTimer()
+	return n
+}
+
+func (n *nodeState) resetTimer() {
+	n.elapsed = 0
+	n.electionTimeout = ElectionTicks + n.rng.IntN(ElectionTicks)
+}
+
+// becomeFollower steps down to follower in term, following lead (may be None).
+// The vote is kept if the term does not change.
+func (n *nodeState) becomeFollower(term Term, lead NodeID) {
+	if term != n.persistent.currentTerm {
+		n.persistent.currentTerm = term
+		n.persistent.votedFor = None
+	}
+	n.role = &follower{}
+	n.lead = lead
+	n.resetTimer()
+}
+
+// becomePreCandidate starts polling peers (thesis §9.6). Unlike becomeCandidate, term and
+// vote are unchanged: nothing is persisted and the cluster is not disturbed.
+func (n *nodeState) becomePreCandidate() {
+	n.role = &preCandidate{granted: map[NodeID]struct{}{n.id: {}}}
+	n.lead = None
+	n.resetTimer()
+}
+
+// becomeCandidate starts a new election: increments term and votes for itself (§5.2).
+func (n *nodeState) becomeCandidate() {
+	n.role = &candidate{granted: map[NodeID]struct{}{n.id: {}}}
+	n.persistent.currentTerm++
+	n.persistent.votedFor = n.id
+	n.lead = None
+	n.resetTimer()
+}
+
+// becomeLeader takes leadership and initializes replication state (§5.3).
+func (n *nodeState) becomeLeader() {
+	l := &leader{
+		transferee:    None,
+		transferTicks: 0,
+		nextIndex:     make(map[NodeID]Index, n.peers.len()),
+		matchIndex:    make(map[NodeID]Index, n.peers.len()),
+		recentActive:  make(map[NodeID]struct{}, n.peers.len()),
+	}
+	for _, p := range n.peers.all() {
+		l.nextIndex[p] = n.persistent.log.lastIndex() + 1
+		l.matchIndex[p] = 0
+	}
+	n.role = l
+	n.lead = n.id
+	n.elapsed = 0
+}
+
+// quorum is the majority size of the cluster, self included.
+func (n *nodeState) quorum() int {
+	return (n.peers.len()+1)/2 + 1
+}
+
+// checkQuorum reports whether a majority (self included) responded during the last
+// window; if not, the leader steps down (CheckQuorum, thesis §6.2). Same term: nothing to
+// persist, followers just stop receiving heartbeats and elect a new leader.
+func (n *nodeState) checkQuorum(l *leader) {
+	active := len(l.recentActive) + 1 // self
+	if active < n.quorum() {
+		n.becomeFollower(n.persistent.currentTerm, None) // same term: nothing to persist
+	}
+	clear(l.recentActive) // start a new window
+	n.elapsed = 0
+}

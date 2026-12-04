@@ -1,5 +1,0 @@
----
-fsm: conf/fsm.py
-timeouts:
-  election: 300 # ms
-  heartbeat: 30 # ms
