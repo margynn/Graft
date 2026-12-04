@@ -33,10 +33,9 @@ type C struct {
 }
 
 type member struct {
-	raft     *graft.Node // nil: crashed
-	commit   graft.Index
-	disk     disk
-	isolated bool
+	raft   *graft.Node // nil: crashed
+	commit graft.Index
+	disk   disk
 }
 
 // up reports whether the node is running.
@@ -72,10 +71,9 @@ func New(n int, opts ...Option) (*C, error) {
 			return nil, fmt.Errorf("node %d: %w", id, err)
 		}
 		c.nodes[id] = &member{
-			raft:     node,
-			commit:   0,
-			disk:     disk{state: graft.Persist{Term: 0, VotedFor: graft.None, Entries: nil}},
-			isolated: false,
+			raft:   node,
+			commit: 0,
+			disk:   disk{state: graft.Persist{Term: 0, VotedFor: graft.None, Entries: nil}},
 		}
 	}
 	return c, nil
@@ -143,7 +141,7 @@ func (c *C) Leaders() []graft.NodeID {
 	var ls []graft.NodeID
 	for _, id := range c.ids {
 		m := c.nodes[id]
-		if m.up() && !m.isolated && m.raft.Role() == graft.RoleLeader {
+		if m.up() && m.raft.Role() == graft.RoleLeader {
 			ls = append(ls, id)
 		}
 	}

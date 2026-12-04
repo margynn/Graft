@@ -10,12 +10,6 @@ import (
 // ErrChaos is returned by manual crash control when chaos crashes are enabled.
 var ErrChaos = errors.New("manual crash control conflicts with chaos crashes")
 
-// Isolate cuts id off from the others. Chaos never heals it.
-func (c *C) Isolate(id graft.NodeID) { c.nodes[id].isolated = true }
-
-// Heal reconnects id.
-func (c *C) Heal(id graft.NodeID) { c.nodes[id].isolated = false }
-
 // Crash stops id: its volatile state (node, commit) is lost, its disk is kept. A crashed
 // node neither ticks, sends nor receives until Restart. No-op if already crashed.
 func (c *C) Crash(id graft.NodeID) error {

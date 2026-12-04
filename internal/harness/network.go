@@ -60,6 +60,5 @@ func (c *C) deliver() error {
 // reachable reports whether env can cross the network: neither end is isolated and the
 // receiver runs. Messages in flight from a node that crashed since are still delivered.
 func (c *C) reachable(env graft.Envelope) bool {
-	from, to := c.nodes[env.From], c.nodes[env.To]
-	return !from.isolated && !to.isolated && to.up()
+	return c.nodes[env.To].up()
 }

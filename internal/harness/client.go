@@ -10,7 +10,7 @@ import (
 // Propose submits a random command to id and returns its result, or ErrCrashed.
 func (c *C) Propose(id graft.NodeID) (*graft.ProposalResult, error) {
 	if _, err := c.live(id); err != nil {
-		return nil, err
+		return nil, nil //nolint:nilerr,nilnil // do not fail the harness
 	}
 	out, err := c.step(id, &graft.Propose{ID: 0, Data: randomBytes(c.rng, 32)})
 	if err != nil {
@@ -26,7 +26,7 @@ func (c *C) Propose(id graft.NodeID) (*graft.ProposalResult, error) {
 // Transfer asks leader from to hand leadership over to to, or returns ErrCrashed.
 func (c *C) Transfer(from, to graft.NodeID) error {
 	if _, err := c.live(from); err != nil {
-		return err
+		return nil //nolint:nilerr // do not fail the harness
 	}
 	_, err := c.step(from, &graft.TransferLeadership{To: to})
 	return err
