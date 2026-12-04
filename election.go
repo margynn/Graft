@@ -42,16 +42,15 @@ func (n *nodeState) campaign() []Output {
 	return out
 }
 
-// takeLead takes leadership and appends a no-op entry (empty Data) (§5.4.2, thesis §6.4): entries
-// from
-// earlier terms commit only with a current-term entry. Without it, they would wait for
+// takeLead takes leadership and appends a no-op entry (§5.4.2, thesis §6.4): entries
+// from earlier terms commit only with a current-term entry. Without it, they would wait for
 // the next client proposal. The heartbeat replicates it, since nextIndex points to it.
 func (n *nodeState) takeLead() []Output {
 	n.becomeLeader()
 	n.persistent.log.appendEntries([]Entry{{
-		Data:  nil,
-		Term:  n.persistent.currentTerm,
-		Index: n.persistent.log.lastIndex() + 1,
+		Content: EntryNoop{},
+		Term:    n.persistent.currentTerm,
+		Index:   n.persistent.log.lastIndex() + 1,
 	}})
 	n.advanceCommit() // single-node cluster: commits right away
 	return n.heartbeat()

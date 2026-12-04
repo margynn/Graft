@@ -109,7 +109,9 @@ func (l *raftLog) entriesFrom(index Index, maxBytes int) []Entry {
 	ents := l.fromIndex(index)
 	size := 0
 	for i, e := range ents {
-		size += len(e.Data)
+		if ed, ok := e.Content.(EntryPropose); ok {
+			size += len(ed.Data)
+		}
 		if i > 0 && size > maxBytes {
 			return ents[:i]
 		}
@@ -122,6 +124,11 @@ func (l *raftLog) entriesFrom(index Index, maxBytes int) []Entry {
 // after a prefix already verified by the caller. It returns the index of the first
 // entry written, or 0 if the log already held them all.
 func (l *raftLog) appendEntries(entries []Entry) Index {
+	for _, e := range entries {
+		if e.Content == nil {
+			panic("graft: entry without content")
+		}
+	}
 	for i, entry := range entries {
 		if entry.Index <= Index(len(l.entries)) {
 			if l.entries[entry.Index-1].Term == entry.Term {

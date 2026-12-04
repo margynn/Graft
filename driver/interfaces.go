@@ -36,7 +36,7 @@ type Transport interface {
 // returned error is fatal and stops the node (the command is replayed after restart).
 type StateMachine interface {
 	// LastApplied returns the last index whose effects are durable, persisted atomically
-	// with the state; 0 for an in-memory machine. It may lag (no-ops never reach Apply,
+	// with the state; 0 for an in-memory machine. It may lag (only proposals reach Apply,
 	// entries are replayed), never lead.
 	LastApplied(ctx context.Context) (graft.Index, error)
 

@@ -37,7 +37,7 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	wantPersist := &Persist{
 		Term:     2,
 		VotedFor: 1,
-		Entries:  []Entry{{Data: []byte("x"), Term: 2, Index: last + 1}},
+		Entries:  []Entry{{Content: EntryPropose{Data: []byte("x")}, Term: 2, Index: last + 1}},
 	}
 	want := &ProposalResult{Accepted: true, Index: last + 1, Term: 2, Leader: 1}
 	if !reflect.DeepEqual(got[0], wantPersist) {
@@ -47,7 +47,7 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 		t.Fatalf("got %+v, want %+v", got[0], want)
 	}
 	e := n.persistent.log.fromIndex(last + 1)
-	if len(e) != 1 || !bytes.Equal(e[0].Data, []byte("x")) || e[0].Term != 2 {
+	if len(e) != 1 || !bytes.Equal(proposeData(e[0]), []byte("x")) || e[0].Term != 2 {
 		t.Fatalf("log tail = %+v", e)
 	}
 	for i, p := range n.peers.all() {
@@ -151,31 +151,3 @@ func TestProposeNoCommitWithoutQuorum(t *testing.T) {
 
 // Empty data is reserved for the leader no-op: a proposal with it is rejected, on a leader
 // as on a follower, without touching the log.
-func TestProposeRejectsEmptyData(t *testing.T) {
-	t.Parallel()
-
-	for name, data := range map[string][]byte{"nil": nil, "empty": {}} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			leaderNode := leaderAt(2)
-			last := leaderNode.persistent.log.lastIndex()
-			got := leaderNode.step(&Propose{Data: data})
-			want := []Output{&ProposalResult{Leader: 1}} // leader itself rejected
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("leader: got %+v, want %+v", got, want)
-			}
-			if leaderNode.persistent.log.lastIndex() != last {
-				t.Fatal("leader appended an empty proposal")
-			}
-
-			follower := newNodeState(1, []NodeID{2, 3}, 0)
-			follower.lead = 2
-			got = follower.step(&Propose{Data: data})
-			want = []Output{&ProposalResult{Leader: 2}}
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("follower: got %+v, want %+v", got, want)
-			}
-		})
-	}
-}

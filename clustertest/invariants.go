@@ -1,9 +1,9 @@
 package cluster
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/margynn/graft"
@@ -228,5 +228,5 @@ func (c *C) checkLogMatching() error {
 }
 
 func sameEntry(a, b graft.Entry) bool {
-	return a.Index == b.Index && a.Term == b.Term && bytes.Equal(a.Data, b.Data)
+	return a.Index == b.Index && a.Term == b.Term && reflect.DeepEqual(a.Content, b.Content)
 }

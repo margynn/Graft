@@ -10,10 +10,44 @@ type Index uint64
 
 // Entry is a single log entry.
 type Entry struct {
-	Data  []byte
-	Term  Term
-	Index Index
+	Index   Index
+	Term    Term
+	Content EntryData
 }
+
+type EntryType uint8
+
+const (
+	EntryInvalid EntryType = iota
+	EntryTypeNoop
+	EntryTypePropose
+	EntryTypeMembership
+)
+
+// EntryData is the content of the log entry.
+// Sealed sum type; encoders switch on Type().
+//
+//sumtype:decl
+type EntryData interface {
+	Type() EntryType
+	isEntry()
+}
+
+type EntryNoop struct{}
+
+type EntryPropose struct {
+	Data []byte
+}
+
+type EntryMembership struct{}
+
+func (EntryNoop) Type() EntryType       { return EntryTypeNoop }
+func (EntryPropose) Type() EntryType    { return EntryTypePropose }
+func (EntryMembership) Type() EntryType { return EntryTypeMembership }
+
+func (EntryNoop) isEntry()       {}
+func (EntryPropose) isEntry()    {}
+func (EntryMembership) isEntry() {}
 
 // MessageType identifies a message on the wire. Values are part of the encoding
 // contract: append only, never reorder or reuse.

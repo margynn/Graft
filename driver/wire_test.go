@@ -33,9 +33,13 @@ var envelopes = map[string]graft.Envelope{
 		PrevLogTerm:  1,
 		LeaderCommit: 1,
 		Entries: []graft.Entry{
-			{Index: 2, Term: 5},
-			{Index: 3, Term: 5, Data: []byte("x")},
-			{Index: 4, Term: 5, Data: bytes.Repeat([]byte{0xff}, 1<<16)},
+			{Index: 2, Term: 5, Content: graft.EntryNoop{}},
+			{Index: 3, Term: 5, Content: graft.EntryPropose{Data: []byte("x")}},
+			{
+				Index:   4,
+				Term:    5,
+				Content: graft.EntryPropose{Data: bytes.Repeat([]byte{0xff}, 1<<16)},
+			},
 		},
 	}),
 	"AppendEntriesResponse success": env(&graft.AppendEntriesResponse{
@@ -57,7 +61,9 @@ var envelopes = map[string]graft.Envelope{
 			PrevLogIndex: 1 << 62,
 			PrevLogTerm:  1 << 61,
 			LeaderCommit: 1 << 60,
-			Entries:      []graft.Entry{{Index: 1<<62 + 1, Term: 1<<64 - 1}},
+			Entries: []graft.Entry{
+				{Index: 1<<62 + 1, Term: 1<<64 - 1, Content: graft.EntryNoop{}},
+			},
 		},
 	},
 }
@@ -185,15 +191,19 @@ func TestDecodeEnvelopeDoesNotAliasInput(t *testing.T) {
 	t.Parallel()
 
 	b := encodeEnvelope(env(&graft.AppendEntries{
-		Term:    1,
-		Entries: []graft.Entry{{Index: 1, Term: 1, Data: []byte("abc")}},
+		Term: 1,
+		Entries: []graft.Entry{
+			{Index: 1, Term: 1, Content: graft.EntryPropose{Data: []byte("abc")}},
+		},
 	}))
 	e, err := decodeEnvelope(b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	clear(b)
-	if got := e.Message.(*graft.AppendEntries).Entries[0].Data; string(got) != "abc" {
+	if got := e.Message.(*graft.AppendEntries).Entries[0].Content.(graft.EntryPropose).Data; string(
+		got,
+	) != "abc" {
 		t.Fatalf("Data = %q after reusing the input buffer, want %q", got, "abc")
 	}
 }
@@ -291,7 +301,13 @@ func message(typ graft.MessageType, a, b, c, d uint64, ok bool, data []byte) gra
 			LeaderCommit: graft.Index(d),
 		}
 		if ok {
-			m.Entries = []graft.Entry{{Index: graft.Index(b + 1), Term: graft.Term(a), Data: data}}
+			m.Entries = []graft.Entry{
+				{
+					Index:   graft.Index(b + 1),
+					Term:    graft.Term(a),
+					Content: graft.EntryPropose{Data: data},
+				},
+			}
 		}
 		return m
 	case graft.MsgAppendEntriesResponse:
@@ -327,8 +343,8 @@ func normalize(e graft.Envelope) graft.Envelope {
 	c := *ae
 	c.Entries = nil
 	for _, x := range ae.Entries {
-		if len(x.Data) == 0 {
-			x.Data = nil
+		if p, ok := x.Content.(graft.EntryPropose); ok && len(p.Data) == 0 {
+			x.Content = graft.EntryPropose{}
 		}
 		c.Entries = append(c.Entries, x)
 	}

@@ -9,7 +9,12 @@ func TestBecomeLeaderInitializesNextIndex(t *testing.T) {
 	t.Parallel()
 
 	n := newNodeState(1, []NodeID{2, 3}, 0)
-	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 2}}}
+	n.persistent.log = raftLog{
+		entries: []Entry{
+			{Index: 1, Term: 1, Content: EntryNoop{}},
+			{Index: 2, Term: 2, Content: EntryNoop{}},
+		},
+	}
 	n.becomeCandidate()
 	n.becomeLeader()
 
@@ -98,7 +103,10 @@ func TestNewNodeClonesPeers(t *testing.T) {
 func TestNewNodeRestore(t *testing.T) {
 	t.Parallel()
 
-	entries := []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 3}}
+	entries := []Entry{
+		{Index: 1, Term: 1, Content: EntryNoop{}},
+		{Index: 2, Term: 3, Content: EntryNoop{}},
+	}
 	n, err := NewNode(1, []NodeID{2, 3},
 		WithState(Persist{Term: 3, VotedFor: 2, Entries: entries}),
 	)
@@ -125,10 +133,25 @@ func TestNewNodeInvalidEntries(t *testing.T) {
 		name    string
 		entries []Entry
 	}{
-		{name: "not starting at 1", entries: []Entry{{Index: 2, Term: 1}}},
-		{name: "gap", entries: []Entry{{Index: 1, Term: 1}, {Index: 3, Term: 1}}},
-		{name: "decreasing term", entries: []Entry{{Index: 1, Term: 2}, {Index: 2, Term: 1}}},
-		{name: "term above hard state", entries: []Entry{{Index: 1, Term: 3}}},
+		{name: "not starting at 1", entries: []Entry{{Index: 2, Term: 1, Content: EntryNoop{}}}},
+		{
+			name: "gap",
+			entries: []Entry{
+				{Index: 1, Term: 1, Content: EntryNoop{}},
+				{Index: 3, Term: 1, Content: EntryNoop{}},
+			},
+		},
+		{
+			name: "decreasing term",
+			entries: []Entry{
+				{Index: 1, Term: 2, Content: EntryNoop{}},
+				{Index: 2, Term: 1, Content: EntryNoop{}},
+			},
+		},
+		{
+			name:    "term above hard state",
+			entries: []Entry{{Index: 1, Term: 3, Content: EntryNoop{}}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -145,7 +168,10 @@ func TestNewNodeInvalidEntries(t *testing.T) {
 func TestNewNodeCommitIndex(t *testing.T) {
 	t.Parallel()
 
-	entries := []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 1}}
+	entries := []Entry{
+		{Index: 1, Term: 1, Content: EntryNoop{}},
+		{Index: 2, Term: 1, Content: EntryNoop{}},
+	}
 	tests := []struct {
 		name    string
 		entries []Entry
@@ -164,7 +190,7 @@ func TestNewNodeCommitIndex(t *testing.T) {
 
 			n, err := NewNode(1, nil,
 				WithState(Persist{Term: 1, Entries: tt.entries}),
-				WithCommitIndex(tt.commit),
+				WithAppliedIndex(tt.commit),
 			)
 			if tt.wantErr {
 				if !errors.Is(err, ErrInvalidEntries) {

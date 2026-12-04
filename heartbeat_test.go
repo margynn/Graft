@@ -10,7 +10,7 @@ import (
 func TestOnAppendEntries(t *testing.T) {
 	t.Parallel()
 
-	entries := []Entry{{Index: 1, Term: 2}}
+	entries := []Entry{{Index: 1, Term: 2, Content: EntryNoop{}}}
 	tests := map[string]struct {
 		term       Term
 		wantLeader NodeID
@@ -156,7 +156,12 @@ func TestAppendEntriesResponseProgress(t *testing.T) {
 			t.Parallel()
 
 			n := leaderAt(2)
-			n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 2}}}
+			n.persistent.log = raftLog{
+				entries: []Entry{
+					{Index: 1, Term: 1, Content: EntryNoop{}},
+					{Index: 2, Term: 2, Content: EntryNoop{}},
+				},
+			}
 			l := n.role.(*leader)
 			l.nextIndex[2], l.matchIndex[2] = tt.next, tt.match
 			retries := 0
@@ -235,7 +240,9 @@ func TestAdvanceCommit(t *testing.T) {
 			n := newNodeState(1, tt.peers, 0)
 			n.persistent.currentTerm = 2
 			for i, term := range tt.terms {
-				n.persistent.log.appendEntries([]Entry{{Index: Index(i + 1), Term: term}})
+				n.persistent.log.appendEntries(
+					[]Entry{{Index: Index(i + 1), Term: term, Content: EntryNoop{}}},
+				)
 			}
 			n.becomeLeader()
 			n.volatile.commitIndex = tt.commit
@@ -254,7 +261,7 @@ func TestAdvanceCommitNonLeader(t *testing.T) {
 
 	n := newNodeState(1, nil, 0)
 	n.persistent.currentTerm = 2
-	n.persistent.log.appendEntries([]Entry{{Index: 1, Term: 2}})
+	n.persistent.log.appendEntries([]Entry{{Index: 1, Term: 2, Content: EntryNoop{}}})
 	n.advanceCommit()
 	if n.volatile.commitIndex != 0 {
 		t.Fatal("non-leader advanced commit")
@@ -265,7 +272,7 @@ func TestAppendEntriesResponseAdvancesCommit(t *testing.T) {
 	t.Parallel()
 
 	n := leaderAt(2)
-	n.persistent.log.appendEntries([]Entry{{Index: 1, Term: 2}})
+	n.persistent.log.appendEntries([]Entry{{Index: 1, Term: 2, Content: EntryNoop{}}})
 	n.onAppendEntriesResponse(2, &AppendEntriesResponse{
 		Term: 2, Success: true, MatchIndex: 1,
 	})
@@ -277,9 +284,9 @@ func TestAppendEntriesResponseAdvancesCommit(t *testing.T) {
 func TestHeartbeat(t *testing.T) {
 	t.Parallel()
 
-	a := Entry{Index: 1, Term: 1}
-	b := Entry{Index: 2, Term: 2}
-	c := Entry{Index: 3, Term: 2}
+	a := Entry{Index: 1, Term: 1, Content: EntryNoop{}}
+	b := Entry{Index: 2, Term: 2, Content: EntryNoop{}}
+	c := Entry{Index: 3, Term: 2, Content: EntryNoop{}}
 	tests := map[string]struct {
 		entries []Entry
 		next    map[NodeID]Index
@@ -365,7 +372,7 @@ func TestHeartbeatInvalidNextIndex(t *testing.T) {
 			t.Parallel()
 
 			n := leaderAt(2)
-			n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1}}}
+			n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1, Content: EntryNoop{}}}}
 			n.role.(*leader).nextIndex = tt.next
 			defer func() {
 				if got := recover(); got != "graft: follower nextIndex out of bounds" {
@@ -381,7 +388,12 @@ func TestSendAppendEntriesPanicsOnNonContiguousLog(t *testing.T) {
 	t.Parallel()
 
 	n := leaderAt(2)
-	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 2}, {Index: 3, Term: 2}}}
+	n.persistent.log = raftLog{
+		entries: []Entry{
+			{Index: 1, Term: 2, Content: EntryNoop{}},
+			{Index: 3, Term: 2, Content: EntryNoop{}},
+		},
+	}
 	defer func() {
 		if got := recover(); got != "graft: leader has non contiguous log entries" {
 			t.Errorf("panic = %v, want non-contiguous log panic", got)
@@ -435,7 +447,7 @@ func TestFigure8OldTermEntryNotCommittedByCount(t *testing.T) {
 	t.Parallel()
 
 	n := newNodeState(1, []NodeID{2, 3}, 0)
-	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 2}}}
+	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 2, Content: EntryNoop{}}}}
 	n.persistent.currentTerm = 3
 	n.becomeCandidate() // term 4
 	n.becomeLeader()
@@ -466,7 +478,7 @@ func TestConflictHintCatchUp(t *testing.T) {
 	withTerms := func(terms ...Term) raftLog {
 		entries := make([]Entry, len(terms))
 		for i, term := range terms {
-			entries[i] = Entry{Index: Index(i + 1), Term: term}
+			entries[i] = Entry{Index: Index(i + 1), Term: term, Content: EntryNoop{}}
 		}
 		return raftLog{entries: entries}
 	}

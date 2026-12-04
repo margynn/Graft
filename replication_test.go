@@ -11,9 +11,9 @@ func TestAppendEntriesPartialRPCDoesNotDecreaseCommit(t *testing.T) {
 
 	n := newNodeState(1, nil, 0)
 	entries := []Entry{
-		{Index: 1, Term: 1},
-		{Index: 2, Term: 1},
-		{Index: 3, Term: 1},
+		{Index: 1, Term: 1, Content: EntryNoop{}},
+		{Index: 2, Term: 1, Content: EntryNoop{}},
+		{Index: 3, Term: 1, Content: EntryNoop{}},
 	}
 	n.persistent.log = raftLog{entries: slices.Clone(entries)}
 	n.volatile.commitIndex = 2
@@ -38,14 +38,14 @@ func TestAppendEntriesPanicsOnCommittedConflict(t *testing.T) {
 	t.Parallel()
 
 	n := newNodeState(1, nil, 0)
-	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1}}}
+	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1, Content: EntryNoop{}}}}
 	n.volatile.commitIndex = 1
 	defer func() {
 		if recover() == nil {
 			t.Fatal("no panic on committed conflict")
 		}
 	}()
-	n.appendEntries(&AppendEntries{Entries: []Entry{{Index: 1, Term: 2}}})
+	n.appendEntries(&AppendEntries{Entries: []Entry{{Index: 1, Term: 2, Content: EntryNoop{}}}})
 }
 
 func TestAppendEntriesRejectsInvalidIndices(t *testing.T) {
@@ -55,19 +55,28 @@ func TestAppendEntriesRejectsInvalidIndices(t *testing.T) {
 		entries []Entry
 	}{
 		"reversed": {
-			entries: []Entry{{Index: 3, Term: 2}, {Index: 2, Term: 2}},
+			entries: []Entry{
+				{Index: 3, Term: 2, Content: EntryNoop{}},
+				{Index: 2, Term: 2, Content: EntryNoop{}},
+			},
 		},
 		"gap": {
-			entries: []Entry{{Index: 2, Term: 2}, {Index: 4, Term: 2}},
+			entries: []Entry{
+				{Index: 2, Term: 2, Content: EntryNoop{}},
+				{Index: 4, Term: 2, Content: EntryNoop{}},
+			},
 		},
 		"duplicate": {
-			entries: []Entry{{Index: 2, Term: 2}, {Index: 2, Term: 2}},
+			entries: []Entry{
+				{Index: 2, Term: 2, Content: EntryNoop{}},
+				{Index: 2, Term: 2, Content: EntryNoop{}},
+			},
 		},
 		"zero": {
-			entries: []Entry{{Index: 0, Term: 2}},
+			entries: []Entry{{Index: 0, Term: 2, Content: EntryNoop{}}},
 		},
 		"overlaps prefix": {
-			entries: []Entry{{Index: 1, Term: 2}},
+			entries: []Entry{{Index: 1, Term: 2, Content: EntryNoop{}}},
 		},
 	}
 
@@ -76,7 +85,10 @@ func TestAppendEntriesRejectsInvalidIndices(t *testing.T) {
 			t.Parallel()
 
 			n := newNodeState(1, nil, 0)
-			wantLog := []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 1}}
+			wantLog := []Entry{
+				{Index: 1, Term: 1, Content: EntryNoop{}},
+				{Index: 2, Term: 1, Content: EntryNoop{}},
+			}
 			n.persistent.log = raftLog{entries: slices.Clone(wantLog)}
 			n.volatile.commitIndex = 1
 
@@ -100,10 +112,10 @@ func TestAppendEntriesRejectsInvalidIndices(t *testing.T) {
 
 func TestAppendEntries(t *testing.T) {
 	t.Parallel()
-	a := Entry{Index: 1, Term: 1}
-	b := Entry{Index: 2, Term: 1}
-	c := Entry{Index: 2, Term: 2}
-	d := Entry{Index: 3, Term: 2}
+	a := Entry{Index: 1, Term: 1, Content: EntryNoop{}}
+	b := Entry{Index: 2, Term: 1, Content: EntryNoop{}}
+	c := Entry{Index: 2, Term: 2, Content: EntryNoop{}}
+	d := Entry{Index: 3, Term: 2, Content: EntryNoop{}}
 
 	tests := map[string]struct {
 		log        []Entry
@@ -154,7 +166,7 @@ func TestAppendEntries(t *testing.T) {
 			},
 		},
 		"replace conflicting suffix": {
-			log: []Entry{a, b, {Index: 3, Term: 1}},
+			log: []Entry{a, b, {Index: 3, Term: 1, Content: EntryNoop{}}},
 			message: AppendEntries{
 				PrevLogIndex: 1,
 				PrevLogTerm:  1,
@@ -237,7 +249,10 @@ func TestStepPersistsAppendedEntriesFirst(t *testing.T) {
 	t.Parallel()
 
 	n := newNodeState(1, []NodeID{2, 3}, 0)
-	entries := []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 1}}
+	entries := []Entry{
+		{Index: 1, Term: 1, Content: EntryNoop{}},
+		{Index: 2, Term: 1, Content: EntryNoop{}},
+	}
 	got := n.step(recv(2, &AppendEntries{Term: 1, Entries: entries}))
 
 	want := []Output{
@@ -253,7 +268,7 @@ func TestStepNoPersistForDuplicateEntries(t *testing.T) {
 	t.Parallel()
 
 	n := newNodeState(1, []NodeID{2, 3}, 0)
-	m := &AppendEntries{Term: 1, Entries: []Entry{{Index: 1, Term: 1}}}
+	m := &AppendEntries{Term: 1, Entries: []Entry{{Index: 1, Term: 1, Content: EntryNoop{}}}}
 	n.step(recv(2, m))
 	for _, o := range n.step(recv(2, m)) {
 		if _, ok := o.(*Persist); ok {
@@ -269,7 +284,13 @@ func TestStepPersistsFromConflict(t *testing.T) {
 	n.step(
 		recv(
 			2,
-			&AppendEntries{Term: 1, Entries: []Entry{{Index: 1, Term: 1}, {Index: 2, Term: 1}}},
+			&AppendEntries{
+				Term: 1,
+				Entries: []Entry{
+					{Index: 1, Term: 1, Content: EntryNoop{}},
+					{Index: 2, Term: 1, Content: EntryNoop{}},
+				},
+			},
 		),
 	)
 	n.step(recv(3, &AppendEntries{Term: 2}))
@@ -277,11 +298,11 @@ func TestStepPersistsFromConflict(t *testing.T) {
 		Term:         2,
 		PrevLogIndex: 1,
 		PrevLogTerm:  1,
-		Entries:      []Entry{{Index: 2, Term: 2}},
+		Entries:      []Entry{{Index: 2, Term: 2, Content: EntryNoop{}}},
 	}))
 
 	p, ok := got[0].(*Persist)
-	want := []Entry{{Index: 2, Term: 2}}
+	want := []Entry{{Index: 2, Term: 2, Content: EntryNoop{}}}
 	if !ok || !reflect.DeepEqual(p.Entries, want) {
 		t.Fatalf("got %+v, want PersistEntries %+v", got[0], want)
 	}
@@ -291,7 +312,7 @@ func TestPersistEntriesDoNotAliasLog(t *testing.T) {
 	t.Parallel()
 
 	n := newNodeState(1, []NodeID{2, 3}, 0)
-	m := &AppendEntries{Entries: []Entry{{Index: 1, Term: 0}}}
+	m := &AppendEntries{Entries: []Entry{{Index: 1, Term: 0, Content: EntryNoop{}}}}
 	got := n.step(recv(2, m))
 	got[0].(*Persist).Entries[0].Term = 9
 	if n.persistent.log.termAt(1) != 0 {
@@ -303,7 +324,11 @@ func TestStepFollowerEmitsCommitOnAdvance(t *testing.T) {
 	t.Parallel()
 
 	n := newNodeState(1, []NodeID{2, 3}, 0)
-	m := &AppendEntries{Term: 1, Entries: []Entry{{Index: 1, Term: 1}}, LeaderCommit: 1}
+	m := &AppendEntries{
+		Term:         1,
+		Entries:      []Entry{{Index: 1, Term: 1, Content: EntryNoop{}}},
+		LeaderCommit: 1,
+	}
 	got := n.step(recv(2, m))
 	if want := (&Commit{Index: 1, Entries: m.Entries}); !reflect.DeepEqual(got[len(got)-1], want) {
 		t.Fatalf("last output = %+v, want %+v", got[len(got)-1], want)

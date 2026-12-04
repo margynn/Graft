@@ -68,19 +68,12 @@ func encodeEntries(entries []graft.Entry) []byte {
 	// Wire format:
 	//
 	//	 entries = count:uvarint
-	//           | entry[count]
-	//
-	//   entry   = index:uvarint
-	//           | term:uvarint
-	//           | len:uvarint
-	//           | data:[len]
+	//           | entry:[count]
+
 	b := make([]byte, 0, len(entries)*32)
 	b = binary.AppendUvarint(b, uint64(len(entries)))
 	for _, e := range entries {
-		b = binary.AppendUvarint(b, uint64(e.Index))
-		b = binary.AppendUvarint(b, uint64(e.Term))
-		b = binary.AppendUvarint(b, uint64(len(e.Data)))
-		b = append(b, e.Data...)
+		b = append(b, encodeEntry(e)...)
 	}
 	return b
 }
@@ -92,23 +85,79 @@ func decodeEntries(b *[]byte) []graft.Entry {
 	}
 	entries := make([]graft.Entry, 0, n)
 	for range n {
-		index := uvarint(b)
-		entryTerm := uvarint(b)
+		entries = append(entries, decodeEntry(b))
+	}
+	return entries
+}
+
+func encodeEntry(entry graft.Entry) []byte {
+	// Wire format:
+	//
+	//   entry   = index:uvarint
+	//           | term:uvarint
+	//           | type:u8 (EntryType)
+	//           | body
+	//
+	//   body by message type:
+	//
+	//      Noop:
+	//          -
+	//
+	//      Propose:
+	// 			len:uvarint
+	//          data:[len]
+	//
+	//      Membership:
+	//			-
+
+	b := binary.AppendUvarint(nil, uint64(entry.Index))
+	b = binary.AppendUvarint(b, uint64(entry.Term))
+	b = append(b, byte(entry.Content.Type()))
+
+	switch e := entry.Content.(type) {
+	case graft.EntryNoop:
+		// void
+	case graft.EntryMembership:
+		// not implemented yet
+	case graft.EntryPropose:
+		b = binary.AppendUvarint(b, uint64(len(e.Data)))
+		b = append(b, e.Data...)
+	}
+	return b
+}
+
+func decodeEntry(b *[]byte) graft.Entry {
+	index := uvarint(b)
+	term := uvarint(b)
+	entryType := graft.EntryType(u8(b))
+
+	var content graft.EntryData
+
+	switch entryType {
+	case graft.EntryTypeNoop:
+		content = graft.EntryNoop{}
+
+	case graft.EntryTypeMembership:
+		content = graft.EntryMembership{} // not yet implemented
+
+	case graft.EntryTypePropose:
 		dn := uvarint(b)
 		if dn > uint64(len(*b)) {
 			panic("invalid entry data length")
 		}
 		data := slices.Clone((*b)[:dn]) // owned: the input buffer may be reused
 		*b = (*b)[dn:]
-		entries = append(entries,
-			graft.Entry{
-				Index: graft.Index(index),
-				Term:  graft.Term(entryTerm),
-				Data:  data,
-			},
-		)
+		content = graft.EntryPropose{Data: data}
+
+	default:
+		panic("invalid entry type")
 	}
-	return entries
+
+	return graft.Entry{
+		Index:   graft.Index(index),
+		Term:    graft.Term(term),
+		Content: content,
+	}
 }
 
 const (

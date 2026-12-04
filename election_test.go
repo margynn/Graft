@@ -75,7 +75,9 @@ func TestRequestVote(t *testing.T) {
 		},
 		{
 			"log behind", func(n *nodeState) {
-				n.persistent.log = raftLog{entries: []Entry{{Term: 1, Index: 1}}}
+				n.persistent.log = raftLog{
+					entries: []Entry{{Term: 1, Index: 1, Content: EntryNoop{}}},
+				}
 			},
 			RequestVote{Term: 2},
 			false,
@@ -141,7 +143,9 @@ func TestPreVoteMajorityStartsElection(t *testing.T) {
 func wonElection(t *testing.T) (*nodeState, []Output) {
 	t.Helper()
 	n := newNodeState(1, []NodeID{2, 3}, 0)
-	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1, Data: []byte("x")}}}
+	n.persistent.log = raftLog{
+		entries: []Entry{{Index: 1, Term: 1, Content: EntryPropose{Data: []byte("x")}}},
+	}
 	n.persistent.currentTerm = 1
 	n.becomeCandidate() // term 2
 	out := n.step(recv(2, &RequestVoteResponse{Term: 2, VoteGranted: true}))
@@ -157,7 +161,7 @@ func TestTakeLeadAppendsNoOp(t *testing.T) {
 	t.Parallel()
 
 	n, out := wonElection(t)
-	noop := Entry{Index: 2, Term: 2}
+	noop := Entry{Index: 2, Term: 2, Content: EntryNoop{}}
 	if got := n.persistent.log.fromIndex(2); !reflect.DeepEqual(got, []Entry{noop}) {
 		t.Fatalf("log tail = %+v, want %+v", got, []Entry{noop})
 	}
@@ -200,7 +204,7 @@ func TestSingleNodeCommitsNoOp(t *testing.T) {
 	if n.role.kind() != RoleLeader {
 		t.Fatalf("role=%s, want leader", n.role.kind())
 	}
-	noop := Entry{Index: 1, Term: n.persistent.currentTerm}
+	noop := Entry{Index: 1, Term: n.persistent.currentTerm, Content: EntryNoop{}}
 	if !reflect.DeepEqual(n.persistent.log.entries, []Entry{noop}) {
 		t.Fatalf("log = %+v, want %+v", n.persistent.log.entries, []Entry{noop})
 	}

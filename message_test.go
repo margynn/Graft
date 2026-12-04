@@ -21,41 +21,56 @@ func TestAppendEntriesHasContiguousEntries(t *testing.T) {
 		},
 		"starts at one": {
 			message: AppendEntries{
-				Entries: []Entry{{Index: 1}, {Index: 2}},
+				Entries: []Entry{
+					{Index: 1, Content: EntryNoop{}},
+					{Index: 2, Content: EntryNoop{}},
+				},
 			},
 			want: true,
 		},
 		"follows prefix": {
 			message: AppendEntries{
 				PrevLogIndex: 5,
-				Entries:      []Entry{{Index: 6}, {Index: 7}},
+				Entries: []Entry{
+					{Index: 6, Content: EntryNoop{}},
+					{Index: 7, Content: EntryNoop{}},
+				},
 			},
 			want: true,
 		},
 		"wrong first index": {
 			message: AppendEntries{
 				PrevLogIndex: 5,
-				Entries:      []Entry{{Index: 5}},
+				Entries:      []Entry{{Index: 5, Content: EntryNoop{}}},
 			},
 		},
 		"reversed": {
 			message: AppendEntries{
-				Entries: []Entry{{Index: 2}, {Index: 1}},
+				Entries: []Entry{
+					{Index: 2, Content: EntryNoop{}},
+					{Index: 1, Content: EntryNoop{}},
+				},
 			},
 		},
 		"gap": {
 			message: AppendEntries{
-				Entries: []Entry{{Index: 1}, {Index: 3}},
+				Entries: []Entry{
+					{Index: 1, Content: EntryNoop{}},
+					{Index: 3, Content: EntryNoop{}},
+				},
 			},
 		},
 		"duplicate": {
 			message: AppendEntries{
-				Entries: []Entry{{Index: 1}, {Index: 1}},
+				Entries: []Entry{
+					{Index: 1, Content: EntryNoop{}},
+					{Index: 1, Content: EntryNoop{}},
+				},
 			},
 		},
 		"zero index": {
 			message: AppendEntries{
-				Entries: []Entry{{Index: 0}},
+				Entries: []Entry{{Index: 0, Content: EntryNoop{}}},
 			},
 		},
 		"maximum index": {
@@ -68,13 +83,13 @@ func TestAppendEntriesHasContiguousEntries(t *testing.T) {
 		"overflow at first entry": {
 			message: AppendEntries{
 				PrevLogIndex: ^Index(0),
-				Entries:      []Entry{{Index: 0}},
+				Entries:      []Entry{{Index: 0, Content: EntryNoop{}}},
 			},
 		},
 		"overflow within entries": {
 			message: AppendEntries{
 				PrevLogIndex: ^Index(0) - 1,
-				Entries:      []Entry{{Index: ^Index(0)}, {Index: 0}},
+				Entries:      []Entry{{Index: ^Index(0)}, {Index: 0, Content: EntryNoop{}}},
 			},
 		},
 	}

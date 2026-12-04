@@ -18,17 +18,23 @@ func TestRaftLogTermAt(t *testing.T) {
 	}{
 		"empty base": {},
 		"base": {
-			entries: []Entry{{Index: 1, Term: 2}},
+			entries: []Entry{{Index: 1, Term: 2, Content: EntryNoop{}}},
 		},
 		"first": {
-			entries: []Entry{{Index: 1, Term: 2}, {Index: 2, Term: 3}},
-			index:   1,
-			want:    2,
+			entries: []Entry{
+				{Index: 1, Term: 2, Content: EntryNoop{}},
+				{Index: 2, Term: 3, Content: EntryNoop{}},
+			},
+			index: 1,
+			want:  2,
 		},
 		"last": {
-			entries: []Entry{{Index: 1, Term: 2}, {Index: 2, Term: 3}},
-			index:   2,
-			want:    3,
+			entries: []Entry{
+				{Index: 1, Term: 2, Content: EntryNoop{}},
+				{Index: 2, Term: 3, Content: EntryNoop{}},
+			},
+			index: 2,
+			want:  3,
 		},
 		"missing": {
 			index:     1,
@@ -55,9 +61,9 @@ func TestRaftLogTermAt(t *testing.T) {
 func TestRaftLogFromIndex(t *testing.T) {
 	t.Parallel()
 
-	a := Entry{Index: 1, Term: 1}
-	b := Entry{Index: 2, Term: 2}
-	c := Entry{Index: 3, Term: 2}
+	a := Entry{Index: 1, Term: 1, Content: EntryNoop{}}
+	b := Entry{Index: 2, Term: 2, Content: EntryNoop{}}
+	c := Entry{Index: 3, Term: 2, Content: EntryNoop{}}
 	tests := map[string]struct {
 		entries   []Entry
 		index     Index
@@ -122,7 +128,12 @@ func TestRaftLogPosition(t *testing.T) {
 	if l.lastIndex() != 0 || l.lastTerm() != 0 {
 		t.Fatal("empty log must end at (0, 0)")
 	}
-	l.appendEntries([]Entry{{Index: 1, Term: 2}, {Index: 2, Term: 3}})
+	l.appendEntries(
+		[]Entry{
+			{Index: 1, Term: 2, Content: EntryNoop{}},
+			{Index: 2, Term: 3, Content: EntryNoop{}},
+		},
+	)
 	if l.lastIndex() != 2 || l.lastTerm() != 3 {
 		t.Fatalf("last position = (%d, %d), want (2, 3)", l.lastIndex(), l.lastTerm())
 	}
@@ -130,7 +141,10 @@ func TestRaftLogPosition(t *testing.T) {
 
 func TestRaftLogMatches(t *testing.T) {
 	t.Parallel()
-	for _, entries := range [][]Entry{nil, {{Index: 1, Term: 2}, {Index: 2, Term: 3}}} {
+	for _, entries := range [][]Entry{nil, {
+		{Index: 1, Term: 2, Content: EntryNoop{}},
+		{Index: 2, Term: 3, Content: EntryNoop{}},
+	}} {
 		l := raftLog{entries: entries}
 		for _, tt := range []struct {
 			index Index
@@ -157,10 +171,10 @@ func TestRaftLogMatches(t *testing.T) {
 
 func TestRaftLogAppendEntries(t *testing.T) {
 	t.Parallel()
-	a := Entry{Index: 1, Term: 1}
-	b := Entry{Index: 2, Term: 1}
-	c := Entry{Index: 2, Term: 2}
-	d := Entry{Index: 3, Term: 2}
+	a := Entry{Index: 1, Term: 1, Content: EntryNoop{}}
+	b := Entry{Index: 2, Term: 1, Content: EntryNoop{}}
+	c := Entry{Index: 2, Term: 2, Content: EntryNoop{}}
+	d := Entry{Index: 3, Term: 2, Content: EntryNoop{}}
 	for _, tt := range []struct {
 		name                   string
 		initial, entries, want []Entry
@@ -171,9 +185,15 @@ func TestRaftLogAppendEntries(t *testing.T) {
 		{"extend", []Entry{a}, []Entry{b, d}, []Entry{a, b, d}, 2},
 		{"repeat", []Entry{a, c, d}, []Entry{a, c, d}, []Entry{a, c, d}, 0},
 		{"preserve suffix", []Entry{a, c, d}, []Entry{a, c}, []Entry{a, c, d}, 0},
-		{"replace suffix", []Entry{a, b, {Index: 3, Term: 1}}, []Entry{a, c, d}, []Entry{a, c, d}, 2},
+		{"replace suffix", []Entry{a, b, {Index: 3, Term: 1, Content: EntryNoop{}}}, []Entry{a, c, d}, []Entry{a, c, d}, 2},
 		{"truncate suffix", []Entry{a, b, d}, []Entry{c}, []Entry{a, c}, 2},
-		{"replace first", []Entry{a, b}, []Entry{{Index: 1, Term: 2}}, []Entry{{Index: 1, Term: 2}}, 1},
+		{
+			"replace first",
+			[]Entry{a, b},
+			[]Entry{{Index: 1, Term: 2, Content: EntryNoop{}}},
+			[]Entry{{Index: 1, Term: 2, Content: EntryNoop{}}},
+			1,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -194,7 +214,7 @@ func log112223() raftLog {
 	terms := []Term{1, 1, 2, 2, 2, 3}
 	entries := make([]Entry, len(terms))
 	for i, term := range terms {
-		entries[i] = Entry{Index: Index(i + 1), Term: term}
+		entries[i] = Entry{Index: Index(i + 1), Term: term, Content: EntryNoop{}}
 	}
 	return raftLog{entries: entries}
 }
@@ -271,9 +291,9 @@ func TestRaftLogRetryIndex(t *testing.T) {
 func TestRaftLogEntriesFrom(t *testing.T) {
 	t.Parallel()
 	entries := []Entry{
-		{Data: []byte("aa")},
-		{Data: []byte("bbb")},
-		{Data: []byte("cccc")},
+		{Content: EntryPropose{Data: []byte("aa")}},
+		{Content: EntryPropose{Data: []byte("bbb")}},
+		{Content: EntryPropose{Data: []byte("cccc")}},
 	}
 	cases := map[string]struct {
 		index    Index
@@ -324,11 +344,19 @@ func TestRaftLogEntriesFrom(t *testing.T) {
 			got := log.entriesFrom(tc.index, tc.maxBytes)
 
 			if !slices.EqualFunc(got, tc.want, func(a, b Entry) bool {
-				return bytes.Equal(a.Data, b.Data)
+				return bytes.Equal(proposeData(a), proposeData(b))
 			}) {
 				t.Fatalf("entriesFrom(%d, %d) = %v, want %v",
 					tc.index, tc.maxBytes, got, tc.want)
 			}
 		})
 	}
+}
+
+// proposeData returns the payload of a propose entry, nil otherwise.
+func proposeData(e Entry) []byte {
+	if p, ok := e.Content.(EntryPropose); ok {
+		return p.Data
+	}
+	return nil
 }

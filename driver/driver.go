@@ -66,7 +66,7 @@ func New(
 		id,
 		peers,
 		graft.WithState(state),
-		graft.WithCommitIndex(index),
+		graft.WithAppliedIndex(index),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("node: %w", err)

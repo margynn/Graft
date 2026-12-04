@@ -3,6 +3,7 @@ package driver
 import (
 	"bytes"
 	"encoding/binary"
+	"reflect"
 	"testing"
 
 	"github.com/margynn/graft"
@@ -21,20 +22,27 @@ func TestSegmentRoundTrip(t *testing.T) {
 				Term:     2,
 				VotedFor: 1,
 				Entries: []graft.Entry{
-					{Index: 1, Term: 1, Data: []byte("a")},
-					{Index: 2, Term: 2, Data: []byte("bc")},
+					{Index: 1, Term: 1, Content: graft.EntryPropose{Data: []byte("a")}},
+					{Index: 2, Term: 2, Content: graft.EntryPropose{Data: []byte("bc")}},
 				},
 			},
 		},
 		"no-op entry": {
-			p: graft.Persist{Term: 2, Entries: []graft.Entry{{Index: 5, Term: 2}}},
+			p: graft.Persist{
+				Term:    2,
+				Entries: []graft.Entry{{Index: 5, Term: 2, Content: graft.EntryNoop{}}},
+			},
 		},
 		"large values": {
 			p: graft.Persist{
 				Term:     1 << 62,
 				VotedFor: 1 << 40,
 				Entries: []graft.Entry{
-					{Index: 1 << 50, Term: 1 << 62, Data: bytes.Repeat([]byte{0xff}, 1<<16)},
+					{
+						Index:   1 << 50,
+						Term:    1 << 62,
+						Content: graft.EntryPropose{Data: bytes.Repeat([]byte{0xff}, 1<<16)},
+					},
 				},
 			},
 		},
@@ -59,7 +67,7 @@ func TestDecodeSegmentInvalid(t *testing.T) {
 
 	valid := encodeSegment(graft.Persist{
 		Term:    1,
-		Entries: []graft.Entry{{Index: 1, Term: 1, Data: []byte("x")}},
+		Entries: []graft.Entry{{Index: 1, Term: 1, Content: graft.EntryPropose{Data: []byte("x")}}},
 	})
 	flipped := bytes.Clone(valid)
 	flipped[1] ^= 0xff
@@ -98,7 +106,7 @@ func TestBuild(t *testing.T) {
 	t.Parallel()
 
 	e := func(index graft.Index, term graft.Term) graft.Entry {
-		return graft.Entry{Index: index, Term: term}
+		return graft.Entry{Index: index, Term: term, Content: graft.EntryNoop{}}
 	}
 	tests := map[string]struct {
 		segs    []graft.Persist
@@ -184,10 +192,13 @@ func TestBuild(t *testing.T) {
 func TestBuildDoesNotAliasSegments(t *testing.T) {
 	t.Parallel()
 
-	first := []graft.Entry{{Index: 1, Term: 1}, {Index: 2, Term: 1}}
+	first := []graft.Entry{
+		{Index: 1, Term: 1, Content: graft.EntryNoop{}},
+		{Index: 2, Term: 1, Content: graft.EntryNoop{}},
+	}
 	segs := []graft.Persist{
 		{Term: 2, Entries: first},
-		{Term: 2, Entries: []graft.Entry{{Index: 2, Term: 2}}},
+		{Term: 2, Entries: []graft.Entry{{Index: 2, Term: 2, Content: graft.EntryNoop{}}}},
 	}
 	if _, err := build(segs); err != nil {
 		t.Fatal(err)
@@ -213,7 +224,7 @@ func equalPersist(a, b graft.Persist) bool {
 	}
 	for i := range a.Entries {
 		x, y := a.Entries[i], b.Entries[i]
-		if x.Index != y.Index || x.Term != y.Term || !bytes.Equal(x.Data, y.Data) {
+		if x.Index != y.Index || x.Term != y.Term || !reflect.DeepEqual(x.Content, y.Content) {
 			return false
 		}
 	}

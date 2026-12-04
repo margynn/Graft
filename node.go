@@ -52,10 +52,10 @@ func WithState(s Persist) Option {
 	}
 }
 
-// WithCommitIndex restores a known commit floor after a restart, typically the state
-// machine's last applied index (applied implies committed). It must not exceed the last
-// restored entry.
-func WithCommitIndex(index Index) Option {
+// WithAppliedIndex restores the state machine's last applied index after a restart. It is
+// used as the commit floor (applied implies committed), so entries up to it are not
+// committed again. It must not exceed the last restored entry.
+func WithAppliedIndex(index Index) Option {
 	return func(o *options) { o.commit = index }
 }
 

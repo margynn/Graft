@@ -32,16 +32,14 @@ func (a *applier) run(ctx context.Context) error {
 }
 
 // apply hands committed entries to the state machine, in order. An error is fatal: the
-// entry is replayed after restart. No-ops (empty Data) are skipped.
+// entry is replayed after restart.
 func (a *applier) apply(ctx context.Context, entries []graft.Entry) error {
 	for _, e := range entries {
 		if e.Index <= graft.Index(a.applied.Load()) {
 			continue // already applied
 		}
-
-		// No-ops skip Apply, so LastApplied may lag them: replaying a no-op is harmless.
-		if len(e.Data) > 0 {
-			if err := a.machine.Apply(ctx, e.Index, e.Data); err != nil {
+		if propose, ok := e.Content.(graft.EntryPropose); ok {
+			if err := a.machine.Apply(ctx, e.Index, propose.Data); err != nil {
 				return fmt.Errorf("apply %d: %w", e.Index, err)
 			}
 		}
