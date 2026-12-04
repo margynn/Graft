@@ -41,7 +41,7 @@ func FuzzHarness(f *testing.F) {
 
 		ids := c.IDs()
 
-		for tick := range 10 * graft.ElectionTicks {
+		for tick := range 20 * graft.ElectionTicks {
 			if err := c.Tick(); err != nil {
 				t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
 			}
