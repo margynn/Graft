@@ -2,7 +2,6 @@ package harness
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/margynn/graft"
 )
@@ -98,9 +97,10 @@ func (m *member) persist(p graft.Persist, isLeader bool) error {
 	if len(p.Entries) == 0 {
 		return nil
 	}
-	if err := checkEntries(m, p.Entries, isLeader); err != nil {
+	next, err := checkEntries(m, p.Entries, isLeader)
+	if err != nil {
 		return err
 	}
-	m.disk.state.Entries = slices.Concat(m.disk.state.Entries[:p.Entries[0].Index-1], p.Entries)
+	m.disk.state.Entries = next
 	return nil
 }
