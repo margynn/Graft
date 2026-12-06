@@ -1,6 +1,9 @@
 package graft
 
-import "math"
+import (
+	"fmt"
+	"math"
+)
 
 // Term is a Raft election term (§5.1).
 type Term uint64
@@ -48,6 +51,14 @@ func (EntryMembership) Type() EntryType { return EntryTypeMembership }
 func (EntryNoop) isEntry()       {}
 func (EntryPropose) isEntry()    {}
 func (EntryMembership) isEntry() {}
+
+// String methods are for humans (logs, tests, debugging); the format may change.
+// Propose data is opaque to the core: only its size is shown.
+
+func (e Entry) String() string         { return fmt.Sprintf("%d@%d %v", e.Index, e.Term, e.Content) }
+func (EntryNoop) String() string       { return "noop" }
+func (e EntryPropose) String() string  { return fmt.Sprintf("propose(%dB)", len(e.Data)) }
+func (EntryMembership) String() string { return "membership" }
 
 // MessageType identifies a message on the wire. Values are part of the encoding
 // contract: append only, never reorder or reuse.

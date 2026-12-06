@@ -3,76 +3,105 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/margynn/graft"
 )
 
-/*
- High level : ce que voit un utilisateur du cluster
- - Le cluster est vu comme un tout. Les commandes suivent le leader automatiquement.
- - kv put <k> <v>
- - kv get <k>
- - kv del <k>
- - cluster status : vue agrégée (leader, term, santé)
- - cluster transfer <id>
- - cluster add <id> / cluster remove <id>
- - Ces commandes correspondent à l'API d'admin. C'est la partie qui pourra plus tard fonctionner à distance.
-
- Low level : un nœud précis ou l'infrastructure
- - Ici on vise un nœud explicitement, et on contourne la redirection.
- - node <id> status : rôle, term, commit, applied
- - node <id> kill / node <id> restart
- - node <id> dump : l'état de la state machine
- - node <id> log [n] : les entrées du log
-
- Transverse
- - watch : les événements de rôle et de leader
- - help [cmd] : affiche par défaut le high level seulement. help --all montre aussi le low level.
- - quit
-*/
-
-type replCmd struct { // name clash with kv command: call it replCmd
-	usage string
-	args  int // exact arg count, -1 = variable
-	run   func(ctx context.Context, args []string) (string, error)
-}
+// handler runs one command; args are the words after its name.
+type handler func(ctx context.Context, args []string) error
 
 type repl struct {
 	c    *cluster
-	cmds map[string]replCmd // key: "kv put", "node kill", ...
-	in   *bufio.Scanner
 	out  io.Writer
+	cmds map[string]handler // "<group> <verb>"
 }
 
-func newREPL(c *cluster, in io.Reader, out io.Writer) *repl
-func (r *repl) Run(ctx context.Context) error {
+func newREPL(c *cluster, out io.Writer) *repl {
+	r := &repl{c: c, out: out, cmds: nil}
+	r.cmds = map[string]handler{
+		"kv put":         r.kvPut,
+		"cluster status": r.clusterStatus,
+		"node log":       r.nodeLog,
+	}
+	return r
+}
+
+// Run reads one command per line until EOF.
+func (r *repl) Run(in io.Reader) {
+	s := bufio.NewScanner(in)
+	for fmt.Fprint(r.out, "> "); s.Scan(); fmt.Fprint(r.out, "> ") {
+		if err := r.exec(strings.Fields(s.Text())); err != nil {
+			fmt.Fprintln(r.out, "error:", err)
+		}
+	}
+}
+
+func (r *repl) exec(words []string) error {
+	if len(words) < 2 {
+		return nil
+	}
+	h, ok := r.cmds[words[0]+" "+words[1]]
+	if !ok {
+		return fmt.Errorf("unknown command %q", strings.Join(words[:2], " "))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return h(ctx, words[2:])
+}
+
+// kvPut: kv put <key> <value>.
+func (r *repl) kvPut(ctx context.Context, args []string) error {
+	if len(args) != 2 {
+		return fmt.Errorf("usage: kv put <key> <value>")
+	}
+	cmd := command{Op: "put", Key: args[0], Value: []byte(args[1])}
+	_, err := r.c.Execute(ctx, cmd.encode())
+	return err
+}
+
+// clusterStatus: cluster status.
+func (r *repl) clusterStatus(context.Context, []string) error {
+	for _, id := range r.c.peers {
+		if s, up := r.c.Status(id); up {
+			fmt.Fprintf(r.out, "%+v\n", s)
+		} else {
+			fmt.Fprintf(r.out, "{ID:%d down}\n", id)
+		}
+	}
 	return nil
 }
 
-// func (r *REPL) Run(ctx context.Context) error {
-// 	for {
-// 		fmt.Fprint(r.writer, "> ")
+// nodeLog: node log <id>.
+func (r *repl) nodeLog(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: node log <id>")
+	}
+	id, err := strconv.ParseUint(args[0], 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid node id %q: %w", args[0], err)
+	}
+	segs, err := r.c.Segments(ctx, graft.NodeID(id))
+	for i, seg := range segs {
+		fmt.Fprintf(r.out, "#%d term=%d voted=%d", i, seg.Term, seg.VotedFor)
+		for _, e := range seg.Entries {
+			fmt.Fprintf(r.out, " [%s]", entryString(e))
+		}
+		fmt.Fprintln(r.out)
+	}
+	return err
+}
 
-// 		line, err := r.reader.ReadString('\n')
-// 		if err != nil {
-// 			if errors.Is(err, io.EOF) {
-// 				return nil
-// 			}
-// 			return err
-// 		}
-
-// 		line = strings.TrimSpace(line)
-// 		if line == "" {
-// 			continue
-// 		}
-
-// 		cmd, err := r.parser.Parse(line)
-// 		if err != nil {
-// 			fmt.Fprintln(r.writer, "parse error:", err)
-// 			continue
-// 		}
-
-// 		if err := r.handler.Handle(ctx, cmd); err != nil {
-// 			fmt.Fprintln(r.writer, "error:", err)
-// 		}
-// 	}
-// }
+// entryString shows a proposed command decoded; the core only knows its size.
+func entryString(e graft.Entry) string {
+	var cmd command
+	if p, ok := e.Content.(graft.EntryPropose); ok && json.Unmarshal(p.Data, &cmd) == nil {
+		return fmt.Sprintf("%d@%d %s %s=%q", e.Index, e.Term, cmd.Op, cmd.Key, cmd.Value)
+	}
+	return e.String()
+}

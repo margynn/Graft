@@ -130,7 +130,8 @@ func (c *cluster) Restart(id graft.NodeID) error {
 func (c *cluster) Status(id graft.NodeID) (graft.Status, bool) {
 	d := c.driver(id)
 	if d == nil {
-		return graft.Status{}, false
+		var none graft.Status
+		return none, false
 	}
 	return d.Status(), true
 }
