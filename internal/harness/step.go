@@ -48,7 +48,7 @@ func (c *C) step(id graft.NodeID, input graft.Input) (out []graft.Output, err er
 		}
 	}()
 	m := c.nodes[id]
-	wasLeader := m.raft.Role() == graft.RoleLeader
+	wasLeader := m.raft.Status().Role == graft.RoleLeader
 	out = m.raft.Step(input)
 	if err := c.apply(id, out); err != nil {
 		return nil, err
@@ -63,7 +63,7 @@ func (c *C) apply(id graft.NodeID, out []graft.Output) error {
 		return err
 	}
 	m := c.nodes[id]
-	isLeader := m.raft.Role() == graft.RoleLeader
+	isLeader := m.raft.Status().Role == graft.RoleLeader
 	for _, o := range out {
 		switch e := o.(type) {
 		case *graft.Persist:

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/margynn/graft"
 )
@@ -16,6 +17,7 @@ import (
 type D struct {
 	proposec chan<- proposal
 	inbox    chan<- graft.Envelope
+	status   *atomic.Pointer[graft.Status] // published by the loop
 	log      *slog.Logger
 
 	// ctx is cancelled on Stop or on a fatal error (its cause).
@@ -74,10 +76,14 @@ func New(
 	inbox := make(chan graft.Envelope, inboxSize)
 	proposec := make(chan proposal)
 	applyc := make(chan commitBatch, applySize)
+	status := &atomic.Pointer[graft.Status]{}
+	initial := node.Status()
+	status.Store(&initial)
 
 	d := &D{
 		proposec: proposec,
 		inbox:    inbox,
+		status:   status,
 		log:      o.logger.With(slog.Uint64("node", uint64(id))),
 		ctx:      ctx,
 		cancel:   cancel,
@@ -87,6 +93,7 @@ func New(
 	l := &loop{
 		node:      node,
 		journal:   journal,
+		status:    status,
 		tick:      o.tickInterval,
 		inbox:     inbox,
 		proposec:  proposec,
@@ -162,6 +169,10 @@ func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
 		return nil, stopped()
 	}
 }
+
+// Status returns the node's last durable state. It never blocks and may lag the node by
+// one step. Leader is the node's local view: a partitioned leader may still report itself.
+func (d *D) Status() graft.Status { return *d.status.Load() }
 
 // Done is closed on Stop or a fatal error. Call Stop to wait for goroutines and get the
 // cause.

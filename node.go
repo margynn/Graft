@@ -125,14 +125,26 @@ func (n *Node) Step(in Input) []Output {
 	return n.s.step(in)
 }
 
-// Role returns the current role.
-func (n *Node) Role() Role {
-	return n.s.role.kind()
+// Status is a snapshot of the node's state, safe to share.
+type Status struct {
+	ID        NodeID
+	Role      Role
+	Leader    NodeID // local view, None if unknown
+	Term      Term
+	Commit    Index
+	LastIndex Index
 }
 
-// Leader returns the known leader of the current term, or None.
-func (n *Node) Leader() NodeID {
-	return n.s.lead
+// Status returns a snapshot of the node's state.
+func (n *Node) Status() Status {
+	return Status{
+		ID:        n.s.id,
+		Role:      n.s.role.kind(),
+		Leader:    n.s.lead,
+		Term:      n.s.persistent.currentTerm,
+		Commit:    n.s.volatile.commitIndex,
+		LastIndex: n.s.persistent.log.lastIndex(),
+	}
 }
 
 // nodeState is the state of a single Raft node (Figure 2).

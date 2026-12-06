@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/margynn/graft"
@@ -13,6 +14,7 @@ import (
 type loop struct {
 	node    *graft.Node
 	journal *journal
+	status  *atomic.Pointer[graft.Status] // read by D.Status
 	tick    time.Duration
 
 	inbox    <-chan graft.Envelope
@@ -105,6 +107,11 @@ func (l *loop) step(ctx context.Context, inputs []graft.Input) error {
 		if err := l.journal.write(ctx, persist); err != nil {
 			return err
 		}
+	}
+
+	// publish status once durable, only if it changed
+	if s := l.node.Status(); s != *l.status.Load() {
+		l.status.Store(&s)
 	}
 
 	// send and proposal results

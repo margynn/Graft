@@ -29,7 +29,6 @@ type cluster struct {
 
 	mu      sync.Mutex
 	drivers map[graft.NodeID]*driver.D // nil while down
-	leader  graft.NodeID               // last known leader, a hint
 }
 
 // Layout: <dir>/<id>/log/ holds the journal, <dir>/<id>/fsm.json the state machine.
@@ -55,7 +54,6 @@ func newCluster(dir string, peers []graft.NodeID) (*cluster, error) {
 		served:    sync.WaitGroup{},
 		mu:        sync.Mutex{},
 		drivers:   map[graft.NodeID]*driver.D{},
-		leader:    graft.None,
 	}
 	for _, id := range c.peers {
 		srv, ln, err := t.server(id, func() *driver.D { return c.driver(id) })
@@ -128,14 +126,25 @@ func (c *cluster) Restart(id graft.NodeID) error {
 	return nil
 }
 
-// Up reports whether node id is running.
-func (c *cluster) Up(id graft.NodeID) bool { return c.driver(id) != nil }
+// Status returns node id's status; false if it is down.
+func (c *cluster) Status(id graft.NodeID) (graft.Status, bool) {
+	d := c.driver(id)
+	if d == nil {
+		return graft.Status{}, false
+	}
+	return d.Status(), true
+}
 
-// Leader returns the last leader Execute reached (graft.None if unknown).
+// Leader returns the running node that leads in the highest term (graft.None if none).
+// A partitioned old leader may still claim a lower term: the highest one wins.
 func (c *cluster) Leader() graft.NodeID {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.leader
+	leader, term := graft.None, graft.Term(0)
+	for _, id := range c.peers {
+		if s, ok := c.Status(id); ok && s.Role == graft.RoleLeader && s.Term >= term {
+			leader, term = id, s.Term
+		}
+	}
+	return leader
 }
 
 // Execute runs cmd on the leader, following NotLeaderError hints, until ctx is done. It
@@ -150,15 +159,13 @@ func (c *cluster) Execute(ctx context.Context, cmd []byte) ([]byte, error) {
 		var nl *driver.NotLeaderError
 		switch {
 		case err == nil:
-			c.setLeader(target)
 			return out, nil
 		case errors.As(err, &nl) && nl.Leader != graft.None && nl.Leader != target:
 			target = nl.Leader // redirect now
 			continue
 		case errors.As(err, &nl), errors.Is(err, driver.ErrProposalLost),
 			errors.Is(err, errNodeDown):
-			c.setLeader(graft.None)
-			target = graft.None
+			target = c.Leader()
 		default:
 			return nil, err // outcome unknown: do not retry
 		}
@@ -214,10 +221,4 @@ func (c *cluster) driver(id graft.NodeID) *driver.D {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.drivers[id]
-}
-
-func (c *cluster) setLeader(id graft.NodeID) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.leader = id
 }

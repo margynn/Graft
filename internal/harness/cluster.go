@@ -115,7 +115,7 @@ func (c *C) Role(id graft.NodeID) (graft.Role, error) {
 	if err != nil {
 		return 0, err
 	}
-	return m.raft.Role(), nil
+	return m.raft.Status().Role, nil
 }
 
 // Leader returns the leader known by id, or ErrCrashed.
@@ -124,7 +124,7 @@ func (c *C) Leader(id graft.NodeID) (graft.NodeID, error) {
 	if err != nil {
 		return graft.None, err
 	}
-	return m.raft.Leader(), nil
+	return m.raft.Status().Leader, nil
 }
 
 // Term returns the persisted term of id. It survives crashes.
@@ -141,7 +141,7 @@ func (c *C) Leaders() []graft.NodeID {
 	var ls []graft.NodeID
 	for _, id := range c.ids {
 		m := c.nodes[id]
-		if m.up() && m.raft.Role() == graft.RoleLeader {
+		if m.up() && m.raft.Status().Role == graft.RoleLeader {
 			ls = append(ls, id)
 		}
 	}

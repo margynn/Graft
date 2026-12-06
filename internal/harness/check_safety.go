@@ -39,7 +39,7 @@ func (c *C) checkCommit(node *member, index graft.Index) error {
 // entry (Leader Completeness).
 func (c *C) checkLeader(id graft.NodeID, wasLeader bool) error {
 	node := c.nodes[id]
-	if node.raft.Role() != graft.RoleLeader {
+	if node.raft.Status().Role != graft.RoleLeader {
 		return nil
 	}
 
