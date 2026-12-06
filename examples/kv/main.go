@@ -68,10 +68,20 @@ func main() {
 		cmd := command{
 			Op:    "put",
 			Key:   "X",
-			Value: []byte{123},
+			Value: []byte{12},
 		}
-		id, err := d.Propose(context.Background(), cmd.encode())
-		log.Print(id, err)
+		out, err := d.Execute(context.Background(), cmd.encode())
+		log.Print(out, err)
+	}
+
+	for _, d := range drivers {
+		cmd := command{
+			Op:    "put",
+			Key:   "X",
+			Value: []byte{34},
+		}
+		out, err := d.Execute(context.Background(), cmd.encode())
+		log.Print(out, err)
 	}
 
 	select {}

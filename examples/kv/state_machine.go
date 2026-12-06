@@ -55,20 +55,23 @@ func (s *stateMachine) LastApplied(_ context.Context) (graft.Index, error) {
 
 // Apply implements [driver.StateMachine]. An invalid command is a no-op: every node
 // skips it the same way.
-func (s *stateMachine) Apply(_ context.Context, index graft.Index, data []byte) error {
+func (s *stateMachine) Apply(_ context.Context, index graft.Index, data []byte) ([]byte, error) {
 	var c command
+	var res []byte
 	if json.Unmarshal(data, &c) == nil {
 		switch c.Op {
 		case "put":
+			res = s.Data[c.Key]
 			s.Data[c.Key] = c.Value
 		case "delete":
+			res = s.Data[c.Key]
 			delete(s.Data, c.Key)
 		}
 	}
 	s.Index = index
 	b, err := json.Marshal(s)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	return writeAtomic(s.path, b)
+	return res, writeAtomic(s.path, b)
 }

@@ -189,7 +189,7 @@ func (d *D) spawn(fn func(ctx context.Context) error) {
 
 // Deliver hands an inbound payload, sent by a peer's Transport.Send, to the node.
 // It is the receiving side of the transport: call it from the transport only (e.g. its
-// HTTP handler). Applications submit commands with Propose.
+// HTTP handler). Applications submit commands with Execute.
 //
 // Blocks while the inbox is full (backpressure to the sender). Returns an error if
 // payload is invalid, ctx is done, or the driver is stopped; the message is then dropped
