@@ -3,7 +3,6 @@ package driver
 import (
 	"context"
 	"fmt"
-	"sync/atomic"
 
 	"github.com/margynn/graft"
 )
@@ -12,8 +11,14 @@ import (
 // loop, so a slow state machine does not delay ticks.
 type applier struct {
 	machine StateMachine
-	applyc  <-chan []graft.Entry
-	applied *atomic.Uint64 // written only here; read by Driver.WaitApplied
+	applyc  <-chan commitBatch
+	applied graft.Index
+}
+
+// commitBatch is committed entries, plus the result channel of those proposed here.
+type commitBatch struct {
+	entries []graft.Entry
+	results map[graft.Index]chan<- []byte // nil when none (always, on followers)
 }
 
 // run applies batches in commit order (single goroutine).
@@ -23,8 +28,8 @@ func (a *applier) run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 
-		case entries := <-a.applyc:
-			if err := a.apply(ctx, entries); err != nil {
+		case b := <-a.applyc:
+			if err := a.apply(ctx, b); err != nil {
 				return err
 			}
 		}
@@ -33,19 +38,21 @@ func (a *applier) run(ctx context.Context) error {
 
 // apply hands committed entries to the state machine, in order. An error is fatal: the
 // entry is replayed after restart.
-func (a *applier) apply(ctx context.Context, entries []graft.Entry) error {
-	for _, e := range entries {
-		if e.Index <= graft.Index(a.applied.Load()) {
+func (a *applier) apply(ctx context.Context, b commitBatch) error {
+	for _, e := range b.entries {
+		if e.Index <= a.applied {
 			continue // already applied
 		}
 		if propose, ok := e.Content.(graft.EntryPropose); ok {
-			result, err := a.machine.Apply(ctx, e.Index, propose.Data)
+			data, err := a.machine.Apply(ctx, e.Index, propose.Data)
 			if err != nil {
 				return fmt.Errorf("apply %d: %w", e.Index, err)
 			}
-			_ = result
+			if result, ok := b.results[e.Index]; ok {
+				result <- data
+			}
 		}
-		a.applied.Store(uint64(e.Index))
+		a.applied = e.Index
 	}
 	return nil
 }

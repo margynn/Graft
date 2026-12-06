@@ -17,13 +17,19 @@ type loop struct {
 
 	inbox    <-chan graft.Envelope
 	proposec <-chan proposal
-	applyc   chan<- []graft.Entry
+	applyc   chan<- commitBatch
 
 	nextID   uint64
-	inflight map[uint64]chan<- *graft.ProposalResult // proposal ID -> reply
+	inflight map[uint64]proposal    // waiting for ProposalResult, by ID
+	pending  map[graft.Index]waiter // accepted, waiting for Commit, by index
 
 	mailboxes map[graft.NodeID]chan<- graft.Envelope    // created on first send
 	newSender func(graft.NodeID, <-chan graft.Envelope) // drains a new mailbox
+}
+
+type waiter struct {
+	term   graft.Term
+	result chan<- []byte
 }
 
 const maxBatchSize = 256
@@ -72,7 +78,7 @@ func (l *loop) run(ctx context.Context) error {
 // propose registers p's reply and returns its input.
 func (l *loop) propose(p proposal) graft.Input {
 	l.nextID++
-	l.inflight[l.nextID] = p.reply
+	l.inflight[l.nextID] = p
 	return &graft.Propose{ID: l.nextID, Data: p.data}
 }
 
@@ -101,25 +107,28 @@ func (l *loop) step(ctx context.Context, inputs []graft.Input) error {
 		}
 	}
 
+	// send and proposal results
 	for _, out := range outputs {
 		switch o := out.(type) {
-		case *graft.Persist:
-			continue
-		case *graft.Commit:
-			// Never dropped: blocks only when the state machine is far behind.
-			select {
-			case l.applyc <- o.Entries:
-			case <-ctx.Done():
-			}
 		case *graft.Send:
-			l.send(o.Envelope)
+			l.onSend(o.Envelope)
 		case *graft.ProposalResult:
-			if reply, ok := l.inflight[o.ID]; ok {
-				reply <- o
-				delete(l.inflight, o.ID)
-			}
+			l.onProposalResult(o)
+		default:
+			continue
 		}
 	}
+
+	// commit last
+	for _, out := range outputs {
+		switch o := out.(type) {
+		case *graft.Commit:
+			l.onCommit(ctx, o.Entries)
+		default:
+			continue
+		}
+	}
+
 	return nil
 }
 
@@ -140,7 +149,7 @@ func mergePersist(acc *graft.Persist, p graft.Persist) {
 }
 
 // send queues env for its peer without blocking: a full mailbox drops it (Raft resends).
-func (l *loop) send(env graft.Envelope) {
+func (l *loop) onSend(env graft.Envelope) {
 	mailbox, ok := l.mailboxes[env.To]
 	if !ok {
 		ch := make(chan graft.Envelope, mailboxSize)
@@ -149,6 +158,49 @@ func (l *loop) send(env graft.Envelope) {
 	}
 	select {
 	case mailbox <- env:
-	default:
+	default: // not blocking - drop if mailbox is full
+	}
+}
+
+func (l *loop) onCommit(ctx context.Context, entries []graft.Entry) {
+	b := commitBatch{
+		entries: entries,
+		results: nil,
+	}
+	for _, e := range entries {
+		wait, ok := l.pending[e.Index]
+		if !ok {
+			continue // not waiting on this entry
+		}
+		delete(l.pending, e.Index)
+		if e.Term != wait.term {
+			close(wait.result)
+			continue
+		}
+		if b.results == nil { // create once
+			b.results = make(map[graft.Index]chan<- []byte)
+		}
+		b.results[e.Index] = wait.result
+	}
+	// Never dropped: blocks only when the state machine is far behind.
+	select {
+	case l.applyc <- b:
+	case <-ctx.Done():
+	}
+}
+
+func (l *loop) onProposalResult(p *graft.ProposalResult) {
+	prop, ok := l.inflight[p.ID]
+	if !ok {
+		return
+	}
+	delete(l.inflight, p.ID)
+	prop.accepted <- p
+	if !p.Accepted {
+		return // Execute returns NotLeaderError
+	}
+	l.pending[p.Index] = waiter{
+		term:   p.Term,
+		result: prop.result,
 	}
 }

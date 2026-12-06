@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
-	"sync/atomic"
 
 	"github.com/margynn/graft"
 )
@@ -25,10 +24,11 @@ type D struct {
 	wg     sync.WaitGroup
 }
 
-// proposal is a Propose call handed to the loop. reply is buffered: the loop never blocks.
+// proposal is an Execute call: the command and where to answer. Never mutated.
 type proposal struct {
-	data  []byte
-	reply chan *graft.ProposalResult
+	data     []byte
+	accepted chan *graft.ProposalResult // answered by the loop
+	result   chan []byte                // answered by the applier; closed if lost
 }
 
 // New restores the node from storage and starts it. Call Stop to release resources.
@@ -73,7 +73,7 @@ func New(
 	ctx, cancel := context.WithCancelCause(ctx)
 	inbox := make(chan graft.Envelope, inboxSize)
 	proposec := make(chan proposal)
-	applyc := make(chan []graft.Entry, applySize)
+	applyc := make(chan commitBatch, applySize)
 
 	d := &D{
 		proposec: proposec,
@@ -92,7 +92,8 @@ func New(
 		proposec:  proposec,
 		applyc:    applyc,
 		nextID:    0,
-		inflight:  make(map[uint64]chan<- *graft.ProposalResult),
+		inflight:  make(map[uint64]proposal),
+		pending:   make(map[graft.Index]waiter),
 		mailboxes: make(map[graft.NodeID]chan<- graft.Envelope),
 		newSender: func(to graft.NodeID, mailbox <-chan graft.Envelope) {
 			d.spawn(func(ctx context.Context) error {
@@ -103,9 +104,8 @@ func New(
 	a := &applier{
 		machine: machine,
 		applyc:  applyc,
-		applied: &atomic.Uint64{},
+		applied: index,
 	}
-	a.applied.Store(uint64(index))
 
 	d.spawn(l.run)
 	d.spawn(a.run)
@@ -113,39 +113,55 @@ func New(
 	return d, nil
 }
 
+// Execute replicates command, applies it to the state machine and returns its result.
+// Business failures are part of the result. Errors:
+//   - *NotLeaderError, ErrProposalLost: never applied, safe to retry.
+//   - any other error (ctx, stop, fatal): outcome unknown, command may be applied.
 func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
-	//
-	return nil, nil
+	stopped := func() error {
+		if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("driver: %w", err) // fatal error
+		}
+		return ErrStopped
+	}
+
+	p := proposal{
+		data:     command,
+		accepted: make(chan *graft.ProposalResult, 1),
+		result:   make(chan []byte, 1),
+	}
+
+	select { // submit
+	case d.proposec <- p:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
+	case <-d.ctx.Done():
+		return nil, stopped()
+	}
+
+	select { // accepted or redirected
+	case res := <-p.accepted:
+		if !res.Accepted {
+			return nil, &NotLeaderError{Leader: res.Leader}
+		}
+	case <-ctx.Done():
+		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
+	case <-d.ctx.Done():
+		return nil, stopped()
+	}
+
+	select { // applied or lost
+	case data, ok := <-p.result:
+		if !ok {
+			return nil, ErrProposalLost
+		}
+		return data, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
+	case <-d.ctx.Done():
+		return nil, stopped()
+	}
 }
-
-// // Propose appends data to the leader's log and returns its index. It is the application's
-// // entry point; the transport uses Deliver. The entry is not yet committed: use
-// // WaitApplied. Fails with *NotLeaderError on a node that does not lead.
-// func (d *D) Propose(ctx context.Context, data []byte) (graft.Index, error) {
-// 	p := proposal{
-// 		data:  data,
-// 		reply: make(chan *graft.ProposalResult, 1),
-// 	}
-// 	select {
-// 	case d.proposec <- p:
-// 	case <-ctx.Done():
-// 		return 0, fmt.Errorf("driver: propose: %w", ctx.Err())
-// 	case <-d.ctx.Done():
-// 		return 0, ErrStopped
-// 	}
-
-// 	select {
-// 	case res := <-p.reply:
-// 		//
-
-// 		if !res.Accepted {
-// 			return 0, &NotLeaderError{Leader: res.Leader}
-// 		}
-// 		return res.Index, nil
-// 	case <-d.ctx.Done():
-// 		return 0, ErrStopped
-// 	}
-// }
 
 // Done is closed on Stop or a fatal error. Call Stop to wait for goroutines and get the
 // cause.
