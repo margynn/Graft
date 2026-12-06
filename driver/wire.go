@@ -162,11 +162,11 @@ func decodeEntry(b *[]byte) graft.Entry {
 
 const (
 	envelopeV1 = 1
-	// maxEnvelopeSize bounds what decodeEnvelope accepts, checked before decoding.
+	// maxEnvelopeSize bounds what DecodeEnvelope accepts, checked before decoding.
 	maxEnvelopeSize = 64 << 20
 )
 
-func encodeEnvelope(env graft.Envelope) []byte {
+func EncodeEnvelope(env graft.Envelope) []byte {
 	// Wire format:
 	//
 	//   envelope = version:u8
@@ -258,7 +258,7 @@ func encodeEnvelope(env graft.Envelope) []byte {
 	return appendIntegrityChecksum(b)
 }
 
-func decodeEnvelope(b []byte) (_ graft.Envelope, err error) {
+func DecodeEnvelope(b []byte) (_ graft.Envelope, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("decode envelope: %v", r)

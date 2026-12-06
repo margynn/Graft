@@ -24,7 +24,7 @@ func send(
 
 		case env := <-mailbox:
 			sctx, cancel := context.WithTimeout(ctx, timeout)
-			if err := t.Send(sctx, to, encodeEnvelope(env)); err != nil {
+			if err := t.Send(sctx, to, EncodeEnvelope(env)); err != nil {
 				log.Debug("send failed", slog.Uint64("to", uint64(to)), slog.Any("err", err))
 			}
 			cancel()

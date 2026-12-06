@@ -37,7 +37,7 @@ func (j *journal) open(ctx context.Context) (graft.Persist, error) {
 		if data == nil {
 			return graft.Persist{}, fmt.Errorf("segment %d missing (last is %d)", i, n-1)
 		}
-		seg, err := decodeSegment(data)
+		seg, err := DecodeSegment(data)
 		if err != nil {
 			return graft.Persist{}, fmt.Errorf("decode segment %d: %w", i, err)
 		}
@@ -83,7 +83,7 @@ func parseSegKey(key string) (uint64, error) {
 // write durably appends p as seg/<next>.
 func (j *journal) write(ctx context.Context, p graft.Persist) error {
 	key := segKey(j.next)
-	if err := j.storage.Put(ctx, key, encodeSegment(p)); err != nil {
+	if err := j.storage.Put(ctx, key, EncodeSegment(p)); err != nil {
 		return fmt.Errorf("journal write %v: %w", key, err)
 	}
 	j.next++ // only once durable: no gap on a failed Put
@@ -115,7 +115,7 @@ func build(segs []graft.Persist) (graft.Persist, error) {
 
 const segmentV1 = 1
 
-func encodeSegment(p graft.Persist) []byte {
+func EncodeSegment(p graft.Persist) []byte {
 	// Wire format:
 	//
 	//   segment = version:u8
@@ -140,7 +140,7 @@ func encodeSegment(p graft.Persist) []byte {
 	return appendIntegrityChecksum(b)
 }
 
-func decodeSegment(b []byte) (_ graft.Persist, err error) {
+func DecodeSegment(b []byte) (_ graft.Persist, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("decode segment: %v", r)

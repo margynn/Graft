@@ -51,7 +51,7 @@ func TestSegmentRoundTrip(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := decodeSegment(encodeSegment(tt.p))
+			got, err := DecodeSegment(EncodeSegment(tt.p))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -65,7 +65,7 @@ func TestSegmentRoundTrip(t *testing.T) {
 func TestDecodeSegmentInvalid(t *testing.T) {
 	t.Parallel()
 
-	valid := encodeSegment(graft.Persist{
+	valid := EncodeSegment(graft.Persist{
 		Term:    1,
 		Entries: []graft.Entry{{Index: 1, Term: 1, Content: graft.EntryPropose{Data: []byte("x")}}},
 	})
@@ -95,7 +95,7 @@ func TestDecodeSegmentInvalid(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			if p, err := decodeSegment(tt.b); err == nil {
+			if p, err := DecodeSegment(tt.b); err == nil {
 				t.Fatalf("decoded %+v, want an error", p)
 			}
 		})

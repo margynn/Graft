@@ -80,7 +80,7 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := decodeEnvelope(encodeEnvelope(want))
+			got, err := DecodeEnvelope(EncodeEnvelope(want))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -100,12 +100,12 @@ func TestEnvelopeReencode(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			b := encodeEnvelope(e)
-			got, err := decodeEnvelope(b)
+			b := EncodeEnvelope(e)
+			got, err := DecodeEnvelope(b)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if again := encodeEnvelope(got); !bytes.Equal(again, b) {
+			if again := EncodeEnvelope(got); !bytes.Equal(again, b) {
 				t.Fatalf("re-encoded %x, want %x", again, b)
 			}
 		})
@@ -131,7 +131,7 @@ func TestEnvelopeCoversEveryType(t *testing.T) {
 func TestDecodeEnvelopeInvalid(t *testing.T) {
 	t.Parallel()
 
-	valid := encodeEnvelope(env(&graft.TimeoutNow{Term: 1}))
+	valid := EncodeEnvelope(env(&graft.TimeoutNow{Term: 1}))
 	flipped := bytes.Clone(valid)
 	flipped[1] ^= 0xff
 	header := func(typ uint64) []byte { return raw(envelopeV1, typ, 1, 2) }
@@ -179,7 +179,7 @@ func TestDecodeEnvelopeInvalid(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			if e, err := decodeEnvelope(tt.b); err == nil {
+			if e, err := DecodeEnvelope(tt.b); err == nil {
 				t.Fatalf("decoded %+v (%+v), want an error", e, e.Message)
 			}
 		})
@@ -190,13 +190,13 @@ func TestDecodeEnvelopeInvalid(t *testing.T) {
 func TestDecodeEnvelopeDoesNotAliasInput(t *testing.T) {
 	t.Parallel()
 
-	b := encodeEnvelope(env(&graft.AppendEntries{
+	b := EncodeEnvelope(env(&graft.AppendEntries{
 		Term: 1,
 		Entries: []graft.Entry{
 			{Index: 1, Term: 1, Content: graft.EntryPropose{Data: []byte("abc")}},
 		},
 	}))
-	e, err := decodeEnvelope(b)
+	e, err := DecodeEnvelope(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestEncodeEnvelopeNilMessagePanics(t *testing.T) {
 			t.Fatal("no panic")
 		}
 	}()
-	encodeEnvelope(env(nil))
+	EncodeEnvelope(env(nil))
 }
 
 // Invariant on generated messages: every valid envelope decodes, unchanged. Catches a
@@ -242,7 +242,7 @@ func FuzzEnvelopeRoundTrip(f *testing.F) {
 			return
 		}
 		want := graft.Envelope{From: graft.NodeID(from), To: graft.NodeID(to), Message: m}
-		got, err := decodeEnvelope(encodeEnvelope(want))
+		got, err := DecodeEnvelope(EncodeEnvelope(want))
 		if err != nil {
 			t.Fatalf("valid %T rejected: %v", m, err)
 		}
@@ -256,15 +256,15 @@ func FuzzEnvelopeRoundTrip(f *testing.F) {
 // parser: decode never panics, and whatever it accepts survives a round trip unchanged.
 func FuzzDecodeEnvelope(f *testing.F) {
 	for _, e := range envelopes {
-		b := encodeEnvelope(e)
+		b := EncodeEnvelope(e)
 		f.Add(b[:len(b)-4]) // seed without checksum
 	}
 	f.Fuzz(func(t *testing.T, body []byte) {
-		e, err := decodeEnvelope(appendIntegrityChecksum(body))
+		e, err := DecodeEnvelope(appendIntegrityChecksum(body))
 		if err != nil {
 			return
 		}
-		got, err := decodeEnvelope(encodeEnvelope(e))
+		got, err := DecodeEnvelope(EncodeEnvelope(e))
 		if err != nil {
 			t.Fatalf("re-decode: %v", err)
 		}

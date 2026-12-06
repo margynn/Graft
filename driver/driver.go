@@ -198,7 +198,7 @@ func (d *D) spawn(fn func(ctx context.Context) error) {
 // Security: a checksum rejects corrupted payloads, not forged ones. The transport must
 // authenticate peers (e.g. mTLS, private network) before calling Deliver.
 func (d *D) Deliver(ctx context.Context, payload []byte) error {
-	env, err := decodeEnvelope(payload)
+	env, err := DecodeEnvelope(payload)
 	if err != nil {
 		d.log.Warn("invalid payload dropped", slog.Any("err", err))
 		return fmt.Errorf("driver: deliver: %w", err)
