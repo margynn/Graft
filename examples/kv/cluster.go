@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -19,6 +21,7 @@ var errNodeDown = errors.New("node down")
 // cluster runs every node in this process. A node keeps its address and files across
 // Kill/Restart; only its driver changes.
 type cluster struct {
+	dir       string
 	peers     []graft.NodeID // sorted
 	transport *transport
 	servers   []*http.Server
@@ -29,15 +32,23 @@ type cluster struct {
 	leader  graft.NodeID               // last known leader, a hint
 }
 
-func logDir(id graft.NodeID) string  { return fmt.Sprintf("log_%d", id) }
-func fsmPath(id graft.NodeID) string { return fmt.Sprintf("fsm_%d", id) }
+// Layout: <dir>/<id>/log/ holds the journal, <dir>/<id>/fsm.json the state machine.
+func (c *cluster) logDir(id graft.NodeID) string {
+	return filepath.Join(c.dir, strconv.FormatUint(uint64(id), 10), "log")
+}
 
-func newCluster(peers []graft.NodeID) (*cluster, error) {
+func (c *cluster) fsmPath(id graft.NodeID) string {
+	return filepath.Join(c.dir, strconv.FormatUint(uint64(id), 10), "fsm.json")
+}
+
+// newCluster starts peers, with every node file under dir.
+func newCluster(dir string, peers []graft.NodeID) (*cluster, error) {
 	t, err := newTransport(peers)
 	if err != nil {
 		return nil, err
 	}
 	c := &cluster{
+		dir:       dir,
 		peers:     slices.Sorted(slices.Values(peers)),
 		transport: t,
 		servers:   nil,
@@ -100,11 +111,11 @@ func (c *cluster) Restart(id graft.NodeID) error {
 	if c.drivers[id] != nil {
 		return nil
 	}
-	store, err := newStore(logDir(id))
+	store, err := newStore(c.logDir(id))
 	if err != nil {
 		return err
 	}
-	machine, err := newStateMachine(fsmPath(id))
+	machine, err := newStateMachine(c.fsmPath(id))
 	if err != nil {
 		return err
 	}
@@ -170,12 +181,12 @@ func (c *cluster) ExecuteOn(ctx context.Context, id graft.NodeID, cmd []byte) ([
 
 // Data reads node id's state machine from disk (works while it is down).
 func (c *cluster) Data(id graft.NodeID) (*stateMachine, error) {
-	return newStateMachine(fsmPath(id))
+	return newStateMachine(c.fsmPath(id))
 }
 
 // Segments reads node id's journal segments from disk, in order (works while it is down).
 func (c *cluster) Segments(ctx context.Context, id graft.NodeID) ([]graft.Persist, error) {
-	store, err := newStore(logDir(id))
+	store, err := newStore(c.logDir(id))
 	if err != nil {
 		return nil, err
 	}
