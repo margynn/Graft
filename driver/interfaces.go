@@ -41,5 +41,5 @@ type StateMachine interface {
 	LastApplied(ctx context.Context) (graft.Index, error)
 
 	// Apply applies command at index and persists index atomically with the state.
-	Apply(ctx context.Context, index graft.Index, command []byte) error
+	Apply(ctx context.Context, index graft.Index, command []byte) ([]byte, error)
 }

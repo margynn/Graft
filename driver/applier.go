@@ -39,9 +39,11 @@ func (a *applier) apply(ctx context.Context, entries []graft.Entry) error {
 			continue // already applied
 		}
 		if propose, ok := e.Content.(graft.EntryPropose); ok {
-			if err := a.machine.Apply(ctx, e.Index, propose.Data); err != nil {
+			result, err := a.machine.Apply(ctx, e.Index, propose.Data)
+			if err != nil {
 				return fmt.Errorf("apply %d: %w", e.Index, err)
 			}
+			_ = result
 		}
 		a.applied.Store(uint64(e.Index))
 	}

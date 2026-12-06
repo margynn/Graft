@@ -8,7 +8,6 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/margynn/graft"
 )
@@ -18,7 +17,6 @@ import (
 type D struct {
 	proposec chan<- proposal
 	inbox    chan<- graft.Envelope
-	applied  atomic.Uint64 // last applied index; written only by the applier
 	log      *slog.Logger
 
 	// ctx is cancelled on Stop or on a fatal error (its cause).
@@ -80,13 +78,11 @@ func New(
 	d := &D{
 		proposec: proposec,
 		inbox:    inbox,
-		applied:  atomic.Uint64{},
 		log:      o.logger.With(slog.Uint64("node", uint64(id))),
 		ctx:      ctx,
 		cancel:   cancel,
 		wg:       sync.WaitGroup{},
 	}
-	d.applied.Store(uint64(index))
 
 	l := &loop{
 		node:      node,
@@ -104,7 +100,12 @@ func New(
 			})
 		},
 	}
-	a := &applier{machine: machine, applyc: applyc, applied: &d.applied}
+	a := &applier{
+		machine: machine,
+		applyc:  applyc,
+		applied: &atomic.Uint64{},
+	}
+	a.applied.Store(uint64(index))
 
 	d.spawn(l.run)
 	d.spawn(a.run)
@@ -112,45 +113,39 @@ func New(
 	return d, nil
 }
 
-// Propose appends data to the leader's log and returns its index. It is the application's
-// entry point; the transport uses Deliver. The entry is not yet committed: use
-// WaitApplied. Fails with *NotLeaderError on a node that does not lead.
-func (d *D) Propose(ctx context.Context, data []byte) (graft.Index, error) {
-	p := proposal{data: data, reply: make(chan *graft.ProposalResult, 1)}
-	select {
-	case d.proposec <- p:
-	case <-ctx.Done():
-		return 0, fmt.Errorf("driver: propose: %w", ctx.Err())
-	case <-d.ctx.Done():
-		return 0, ErrStopped
-	}
-
-	select {
-	case res := <-p.reply:
-		if !res.Accepted {
-			return 0, &NotLeaderError{Leader: res.Leader}
-		}
-		return res.Index, nil
-	case <-d.ctx.Done():
-		return 0, ErrStopped
-	}
+func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
+	//
+	return nil, nil
 }
 
-// WaitApplied blocks until index is applied to the state machine on this node.
-func (d *D) WaitApplied(ctx context.Context, index graft.Index) error {
-	t := time.NewTicker(time.Millisecond)
-	defer t.Stop()
-	for graft.Index(d.applied.Load()) < index {
-		select {
-		case <-t.C:
-		case <-ctx.Done():
-			return fmt.Errorf("driver: wait applied: %w", ctx.Err())
-		case <-d.ctx.Done():
-			return ErrStopped
-		}
-	}
-	return nil
-}
+// // Propose appends data to the leader's log and returns its index. It is the application's
+// // entry point; the transport uses Deliver. The entry is not yet committed: use
+// // WaitApplied. Fails with *NotLeaderError on a node that does not lead.
+// func (d *D) Propose(ctx context.Context, data []byte) (graft.Index, error) {
+// 	p := proposal{
+// 		data:  data,
+// 		reply: make(chan *graft.ProposalResult, 1),
+// 	}
+// 	select {
+// 	case d.proposec <- p:
+// 	case <-ctx.Done():
+// 		return 0, fmt.Errorf("driver: propose: %w", ctx.Err())
+// 	case <-d.ctx.Done():
+// 		return 0, ErrStopped
+// 	}
+
+// 	select {
+// 	case res := <-p.reply:
+// 		//
+
+// 		if !res.Accepted {
+// 			return 0, &NotLeaderError{Leader: res.Leader}
+// 		}
+// 		return res.Index, nil
+// 	case <-d.ctx.Done():
+// 		return 0, ErrStopped
+// 	}
+// }
 
 // Done is closed on Stop or a fatal error. Call Stop to wait for goroutines and get the
 // cause.
