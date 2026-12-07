@@ -120,6 +120,60 @@ func New(
 	return d, nil
 }
 
+// spawn runs fn in a goroutine; an error is fatal and stops every goroutine.
+func (d *D) spawn(fn func(ctx context.Context) error) {
+	d.wg.Go(func() {
+		if err := fn(d.ctx); err != nil {
+			d.log.Error("driver stopped: fatal error", slog.Any("err", err))
+			d.cancel(err)
+		}
+	})
+}
+
+// Status returns the node's last durable state. It never blocks and may lag the node by
+// one step. Leader is the node's local view: a partitioned leader may still report itself.
+func (d *D) Status() graft.Status { return *d.status.Load() }
+
+// Done is closed on Stop or a fatal error. Call Stop to wait for goroutines and get the
+// cause.
+func (d *D) Done() <-chan struct{} { return d.ctx.Done() }
+
+// Stop cancels every goroutine and waits for them. Returns the fatal error, if any.
+func (d *D) Stop() error {
+	d.cancel(nil) // no-op if a fatal error already cancelled
+	d.wg.Wait()
+	if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("driver: %w", err)
+	}
+	return nil
+}
+
+// Deliver hands an inbound payload, sent by a peer's Transport.Send, to the node.
+// It is the receiving side of the transport: call it from the transport only (e.g. its
+// HTTP handler). Applications submit commands with Execute.
+//
+// Blocks while the inbox is full (backpressure to the sender). Returns an error if
+// payload is invalid, ctx is done, or the driver is stopped; the message is then dropped
+// (Raft resends).
+//
+// Security: a checksum rejects corrupted payloads, not forged ones. The transport must
+// authenticate peers (e.g. mTLS, private network) before calling Deliver.
+func (d *D) Deliver(ctx context.Context, payload []byte) error {
+	env, err := DecodeEnvelope(payload)
+	if err != nil {
+		d.log.Warn("invalid payload dropped", slog.Any("err", err))
+		return fmt.Errorf("driver: deliver: %w", err)
+	}
+	select {
+	case d.inbox <- env:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("driver: deliver: %w", ctx.Err())
+	case <-d.ctx.Done():
+		return ErrStopped
+	}
+}
+
 // Execute replicates command, applies it to the state machine and returns its result.
 // Business failures are part of the result. Errors:
 //   - *NotLeaderError, ErrProposalLost: never applied, safe to retry.
@@ -170,56 +224,6 @@ func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
 	}
 }
 
-// Status returns the node's last durable state. It never blocks and may lag the node by
-// one step. Leader is the node's local view: a partitioned leader may still report itself.
-func (d *D) Status() graft.Status { return *d.status.Load() }
-
-// Done is closed on Stop or a fatal error. Call Stop to wait for goroutines and get the
-// cause.
-func (d *D) Done() <-chan struct{} { return d.ctx.Done() }
-
-// Stop cancels every goroutine and waits for them. Returns the fatal error, if any.
-func (d *D) Stop() error {
-	d.cancel(nil) // no-op if a fatal error already cancelled
-	d.wg.Wait()
-	if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
-		return fmt.Errorf("driver: %w", err)
-	}
+func (d *D) Transfer() error {
 	return nil
-}
-
-// spawn runs fn in a goroutine; an error is fatal and stops every goroutine.
-func (d *D) spawn(fn func(ctx context.Context) error) {
-	d.wg.Go(func() {
-		if err := fn(d.ctx); err != nil {
-			d.log.Error("driver stopped: fatal error", slog.Any("err", err))
-			d.cancel(err)
-		}
-	})
-}
-
-// Deliver hands an inbound payload, sent by a peer's Transport.Send, to the node.
-// It is the receiving side of the transport: call it from the transport only (e.g. its
-// HTTP handler). Applications submit commands with Execute.
-//
-// Blocks while the inbox is full (backpressure to the sender). Returns an error if
-// payload is invalid, ctx is done, or the driver is stopped; the message is then dropped
-// (Raft resends).
-//
-// Security: a checksum rejects corrupted payloads, not forged ones. The transport must
-// authenticate peers (e.g. mTLS, private network) before calling Deliver.
-func (d *D) Deliver(ctx context.Context, payload []byte) error {
-	env, err := DecodeEnvelope(payload)
-	if err != nil {
-		d.log.Warn("invalid payload dropped", slog.Any("err", err))
-		return fmt.Errorf("driver: deliver: %w", err)
-	}
-	select {
-	case d.inbox <- env:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("driver: deliver: %w", ctx.Err())
-	case <-d.ctx.Done():
-		return ErrStopped
-	}
 }
