@@ -187,6 +187,27 @@ func (c *cluster) ExecuteOn(ctx context.Context, id graft.NodeID, cmd []byte) ([
 	return d.Execute(ctx, cmd)
 }
 
+// Transfer asks the leader to hand over to to, then waits until to leads or ctx is done.
+func (c *cluster) Transfer(ctx context.Context, to graft.NodeID) error {
+	for {
+		if c.Leader() == to {
+			return nil
+		}
+		if from := c.Leader(); from != graft.None {
+			if d := c.driver(from); d != nil {
+				if err := d.Transfer(ctx, to); err != nil {
+					return err
+				}
+			}
+		}
+		select { // transfer or election running: back off, then re-check
+		case <-time.After(50 * time.Millisecond):
+		case <-ctx.Done():
+			return fmt.Errorf("transfer to %d: %w", to, ctx.Err())
+		}
+	}
+}
+
 // Data reads node id's state machine from disk (works while it is down).
 func (c *cluster) Data(id graft.NodeID) (*stateMachine, error) {
 	return newStateMachine(c.fsmPath(id))

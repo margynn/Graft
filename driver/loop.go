@@ -17,7 +17,7 @@ type loop struct {
 	status  *atomic.Pointer[graft.Status] // read by D.Status
 	tick    time.Duration
 
-	inbox    <-chan graft.Envelope
+	reqc     <-chan graft.Input
 	proposec <-chan proposal
 	applyc   chan<- commitBatch
 
@@ -47,8 +47,8 @@ func (l *loop) run(ctx context.Context) error {
 		select {
 		case <-ticker.C:
 			in = &graft.Tick{}
-		case env := <-l.inbox:
-			in = &graft.Receive{Envelope: env}
+		case req := <-l.reqc:
+			in = req
 		case p := <-l.proposec:
 			in = l.propose(p)
 		case <-ctx.Done():
@@ -62,8 +62,8 @@ func (l *loop) run(ctx context.Context) error {
 			select {
 			case <-ticker.C:
 				batch = append(batch, &graft.Tick{})
-			case env := <-l.inbox:
-				batch = append(batch, &graft.Receive{Envelope: env})
+			case input := <-l.reqc:
+				batch = append(batch, input)
 			case p := <-l.proposec:
 				batch = append(batch, l.propose(p))
 			default:

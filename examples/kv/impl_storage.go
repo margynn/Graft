@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -12,7 +14,8 @@ import (
 	"github.com/margynn/graft/driver"
 )
 
-// store keeps one file per key in dir. Put is atomic and durable (see writeAtomic).
+// store keeps one file per key in dir, hex-encoded text (inspectable with cat). Put is
+// atomic and durable (see writeAtomic).
 type store struct {
 	dir string
 }
@@ -40,7 +43,11 @@ func (s *store) Get(_ context.Context, key string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get %s: %w", key, err)
 	}
-	return b, nil
+	value, err := hex.DecodeString(string(bytes.TrimSpace(b)))
+	if err != nil {
+		return nil, fmt.Errorf("get %s: decode: %w", key, err)
+	}
+	return value, nil
 }
 
 // List implements [driver.Storage].
@@ -67,7 +74,7 @@ func (s *store) List(_ context.Context, prefix string) ([]string, error) {
 
 // Put implements [driver.Storage].
 func (s *store) Put(_ context.Context, key string, value []byte) error {
-	return writeAtomic(s.file(key), value)
+	return writeAtomic(s.file(key), []byte(hex.EncodeToString(value)+"\n"))
 }
 
 // writeAtomic writes a temp file, syncs it, then renames it over path: rename is atomic,

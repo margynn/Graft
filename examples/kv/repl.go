@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,21 +33,22 @@ type repl struct {
 func newREPL(c *cluster, out io.Writer) *repl {
 	r := &repl{c: c, out: out, cmds: nil}
 	r.cmds = map[string]handler{
-		"kv put":         r.kvPut,
-		"kv delete":      r.kvDelete,
-		"kv get":         r.kvGet,
-		"kv list":        r.kvList,
-		"node kill":      r.onNode(r.c.Kill),
-		"node restart":   r.onNode(r.c.Restart),
-		"node status":    r.onNode(r.printStatus),
-		"node data":      r.onNode(r.printData),
-		"node log":       r.nodeLog,
-		"cluster status": r.forAll(r.printStatus),
-		"cluster leader": r.clusterLeader,
-		"cluster diff":   r.clusterDiff,
-		"help":           r.help,
-		"exit":           exit,
-		"quit":           exit,
+		"kv put":           r.kvPut,
+		"kv delete":        r.kvDelete,
+		"kv get":           r.kvGet,
+		"kv list":          r.kvList,
+		"node kill":        r.onNode(r.c.Kill),
+		"node restart":     r.onNode(r.c.Restart),
+		"node status":      r.onNode(r.printStatus),
+		"node data":        r.onNode(r.printData),
+		"node log":         r.nodeLog,
+		"cluster status":   r.forAll(r.printStatus),
+		"cluster leader":   r.clusterLeader,
+		"cluster diff":     r.clusterDiff,
+		"cluster transfer": r.clusterTransfer,
+		"help":             r.help,
+		"exit":             exit,
+		"quit":             exit,
 	}
 	return r
 }
@@ -132,8 +134,10 @@ func (r *repl) nodeOr(args []string, i int) (graft.NodeID, error) {
 	return 0, errors.New("no leader: pass a node id")
 }
 
-// propose runs cmd on the leader and prints the previous value.
+// propose runs cmd on the leader and prints the previous value. cmd gets a fresh ID;
+// Execute's retries resend the same bytes, so the state machine dedups them.
 func (r *repl) propose(ctx context.Context, cmd command) error {
+	cmd.ID = rand.Text()
 	old, err := r.c.Execute(ctx, cmd.encode())
 	if err == nil {
 		fmt.Fprintf(r.out, "old=%q\n", old)
@@ -262,6 +266,22 @@ func (r *repl) clusterDiff(context.Context, []string) error {
 		fmt.Fprintf(r.out, "node %d vs %d: same=%t index=%d/%d\n",
 			id, r.c.peers[0], same, s.Index, ref.Index)
 	}
+	return nil
+}
+
+// clusterTransfer: cluster transfer <id>.
+func (r *repl) clusterTransfer(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: cluster transfer <id>")
+	}
+	to, err := parseID(args[0])
+	if err != nil {
+		return err
+	}
+	if err := r.c.Transfer(ctx, to); err != nil {
+		return err
+	}
+	fmt.Fprintf(r.out, "leader=%d\n", to)
 	return nil
 }
 

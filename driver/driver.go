@@ -15,8 +15,8 @@ import (
 // Driver runs a graft.Node. It holds only the public API and the lifecycle: the Node
 // lives in loop, the state machine in applier, the transport in receive and send.
 type D struct {
+	reqc     chan<- graft.Input
 	proposec chan<- proposal
-	inbox    chan<- graft.Envelope
 	status   *atomic.Pointer[graft.Status] // published by the loop
 	log      *slog.Logger
 
@@ -73,16 +73,16 @@ func New(
 	}
 
 	ctx, cancel := context.WithCancelCause(ctx)
-	inbox := make(chan graft.Envelope, inboxSize)
-	proposec := make(chan proposal)
+	proposec := make(chan proposal, inboxSize)
+	reqc := make(chan graft.Input, inboxSize)
 	applyc := make(chan commitBatch, applySize)
 	status := &atomic.Pointer[graft.Status]{}
 	initial := node.Status()
 	status.Store(&initial)
 
 	d := &D{
+		reqc:     reqc,
 		proposec: proposec,
-		inbox:    inbox,
 		status:   status,
 		log:      o.logger.With(slog.Uint64("node", uint64(id))),
 		ctx:      ctx,
@@ -95,7 +95,7 @@ func New(
 		journal:   journal,
 		status:    status,
 		tick:      o.tickInterval,
-		inbox:     inbox,
+		reqc:      reqc,
 		proposec:  proposec,
 		applyc:    applyc,
 		nextID:    0,
@@ -164,8 +164,9 @@ func (d *D) Deliver(ctx context.Context, payload []byte) error {
 		d.log.Warn("invalid payload dropped", slog.Any("err", err))
 		return fmt.Errorf("driver: deliver: %w", err)
 	}
+	input := &graft.Receive{Envelope: env}
 	select {
-	case d.inbox <- env:
+	case d.reqc <- input:
 		return nil
 	case <-ctx.Done():
 		return fmt.Errorf("driver: deliver: %w", ctx.Err())
@@ -224,6 +225,20 @@ func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
 	}
 }
 
-func (d *D) Transfer() error {
+func (d *D) Transfer(ctx context.Context, to graft.NodeID) error {
+	stopped := func() error {
+		if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("driver: %w", err) // fatal error
+		}
+		return ErrStopped
+	}
+	transfer := &graft.TransferLeadership{To: to}
+	select {
+	case d.reqc <- transfer:
+	case <-ctx.Done():
+		return fmt.Errorf("driver: execute: %w", ctx.Err())
+	case <-d.ctx.Done():
+		return stopped()
+	}
 	return nil
 }

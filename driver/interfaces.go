@@ -34,6 +34,12 @@ type Transport interface {
 // Apply must be deterministic and persist index atomically with its effects. Business
 // failures (key not found, CAS mismatch) belong in the machine, keyed by index; a
 // returned error is fatal and stops the node (the command is replayed after restart).
+//
+// Deduplication: the driver never passes the same index twice (replays below
+// LastApplied are skipped), but a client retry after an unknown outcome is a new entry
+// with a new index. A machine with non-idempotent commands (INCR, append) must dedup
+// them itself: carry a unique ID in command, persist seen IDs atomically with the
+// state, and evict them deterministically (by index, never by wall clock).
 type StateMachine interface {
 	// LastApplied returns the last index whose effects are durable, persisted atomically
 	// with the state; 0 for an in-memory machine. It may lag (only proposals reach Apply,
