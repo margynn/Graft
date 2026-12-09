@@ -12,6 +12,17 @@ type raftLog struct {
 	written       Index   // lowest index written since the last takeWritten, 0 if none
 }
 
+// compact drops entries up to index, which becomes the virtual snapshot entry.
+// index must be in (snapshotIndex, lastIndex()].
+func (l *raftLog) compact(index Index) {
+	term := l.termAt(index)
+	l.entries = slices.Clone(l.entries[index-l.snapshotIndex:]) // old offset; frees memory
+	l.snapshotIndex, l.snapshotTerm = index, term
+	if l.written != 0 && l.written <= index {
+		l.written = index + 1 // compacted entries are no longer to be written
+	}
+}
+
 func (l *raftLog) firstIndex() Index { return l.snapshotIndex + 1 }
 
 func (l *raftLog) lastIndex() Index {

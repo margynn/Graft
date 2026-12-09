@@ -8,6 +8,7 @@ func (n *nodeState) step(in Input) []Output {
 	preTerm := n.persistent.currentTerm
 	preVotedFor := n.persistent.votedFor
 	preCommitted := n.volatile.commitIndex
+	preSnapshot := n.persistent.log.snapshotIndex
 
 	var out []Output
 	switch in := in.(type) {
@@ -22,21 +23,30 @@ func (n *nodeState) step(in Input) []Output {
 
 	case *TransferLeadership:
 		out = n.onTransferLeadership(in.To)
+
+	case *Compact:
+		out = n.onCompact(in.Index)
 	}
 
 	// State after step is executed.
 	postTerm := n.persistent.currentTerm
 	postVotedFor := n.persistent.votedFor
 	postCommitted := n.volatile.commitIndex
+	postSnapshot := n.persistent.log.snapshotIndex
 	entries := n.persistent.log.takeWritten()
 
 	// Persist emitted first. MUST be stable on storage before responding to RPCs (Figure 2).
 	// Driver may rely on the order.
-	if postTerm != preTerm || postVotedFor != preVotedFor || entries != nil {
+	if postTerm != preTerm ||
+		postVotedFor != preVotedFor ||
+		entries != nil ||
+		postSnapshot != preSnapshot {
 		out = slices.Insert(out, 0, Output(&Persist{
-			Term:     n.persistent.currentTerm,
-			VotedFor: n.persistent.votedFor,
-			Entries:  entries,
+			Term:          n.persistent.currentTerm,
+			VotedFor:      n.persistent.votedFor,
+			SnapshotIndex: n.persistent.log.snapshotIndex,
+			SnapshotTerm:  n.persistent.log.snapshotTerm,
+			Entries:       entries,
 		}))
 	}
 	// Last: the caller applies after persisting this Step (see Commit).

@@ -40,10 +40,15 @@ type TransferLeadership struct {
 	To NodeID
 }
 
+type Compact struct {
+	Index Index
+}
+
 func (*Tick) isInput()               {}
 func (*Receive) isInput()            {}
 func (*Propose) isInput()            {}
 func (*TransferLeadership) isInput() {}
+func (*Compact) isInput()            {}
 
 // ---- Outputs ----
 
@@ -57,9 +62,11 @@ type Output interface {
 // Persist is the persistent state changed by one Step (Figure 2). It must be stable
 // before any Send or Commit of that Step. At most one, first in Outputs.
 type Persist struct {
-	Term     Term
-	VotedFor NodeID
-	Entries  []Entry // replaces the log from Entries[0].Index on; nil if unchanged
+	Term          Term
+	VotedFor      NodeID
+	SnapshotIndex Index
+	SnapshotTerm  Term
+	Entries       []Entry // replaces the log from Entries[0].Index on; nil if unchanged
 }
 
 // Commit reports that the log is committed up to Index; emitted when it advances.

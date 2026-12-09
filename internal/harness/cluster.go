@@ -73,7 +73,15 @@ func New(n int, opts ...Option) (*C, error) {
 		c.nodes[id] = &member{
 			raft:   node,
 			commit: 0,
-			disk:   disk{state: graft.Persist{Term: 0, VotedFor: graft.None, Entries: nil}},
+			disk: disk{
+				state: graft.Persist{
+					Term:          0,
+					VotedFor:      graft.None,
+					SnapshotIndex: 0,
+					SnapshotTerm:  0,
+					Entries:       nil,
+				},
+			},
 		}
 	}
 	return c, nil

@@ -166,8 +166,10 @@ func DecodeSegment(b []byte) (_ graft.Persist, err error) {
 	}
 
 	return graft.Persist{
-		Term:     graft.Term(term),
-		VotedFor: graft.NodeID(votedFor),
-		Entries:  entries,
+		Term:          graft.Term(term),
+		VotedFor:      graft.NodeID(votedFor),
+		SnapshotIndex: 0,
+		SnapshotTerm:  0,
+		Entries:       entries,
 	}, nil
 }
