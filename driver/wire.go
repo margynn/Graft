@@ -251,6 +251,12 @@ func EncodeEnvelope(env graft.Envelope) []byte {
 	case *graft.TimeoutNow:
 		b = binary.AppendUvarint(b, uint64(m.Term))
 
+	case *graft.InstallSnapshot:
+		panic("not implemented")
+
+	case *graft.InstallSnapshotResponse:
+		panic("not implemented")
+
 	default:
 		panic(fmt.Sprintf("driver: encode unknown message %T", m))
 	}

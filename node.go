@@ -75,7 +75,12 @@ func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
 	s := newNodeState(id, peers, o.seed)
 	s.volatile.commitIndex = o.commit
 	s.persistent = persistentState{
-		log:         raftLog{entries: o.persist.Entries, written: 0},
+		log: raftLog{
+			snapshotIndex: 0,
+			snapshotTerm:  0,
+			entries:       o.persist.Entries,
+			written:       0,
+		},
 		currentTerm: o.persist.Term,
 		votedFor:    o.persist.VotedFor,
 	}
@@ -182,7 +187,12 @@ func newNodeState(id NodeID, peers []NodeID, seed uint64) *nodeState {
 		// Timing jitter, not security.
 		rng: rand.New(rand.NewPCG(seed, uint64(id))), //nolint:gosec // see above
 		persistent: persistentState{
-			log:         raftLog{entries: nil, written: 0},
+			log: raftLog{
+				snapshotIndex: 0,
+				snapshotTerm:  0,
+				entries:       nil,
+				written:       0,
+			},
 			currentTerm: 0,
 			votedFor:    None,
 		},

@@ -2,32 +2,43 @@ package graft
 
 import "slices"
 
-// raftLog stores contiguous entries with Raft indices starting at 1.
-// Its zero value is an empty log, with a virtual entry at index 0, term 0.
+// raftLog stores contiguous entries after a snapshot covering [1, snapshotIndex].
+// snapshotIndex is a virtual entry with term snapshotTerm. Its zero value is an empty
+// log, with a virtual entry at index 0, term 0.
 type raftLog struct {
-	entries []Entry
-	written Index // lowest index written since the last takeWritten, 0 if none
+	snapshotIndex Index   // lastIncludedIndex
+	snapshotTerm  Term    // lastIncludedTerm
+	entries       []Entry // entries[0].Index == snapshotIndex+1
+	written       Index   // lowest index written since the last takeWritten, 0 if none
 }
 
+func (l *raftLog) firstIndex() Index { return l.snapshotIndex + 1 }
+
 func (l *raftLog) lastIndex() Index {
-	if len(l.entries) == 0 {
-		return 0
-	}
-	return l.entries[len(l.entries)-1].Index
+	return l.snapshotIndex + Index(len(l.entries))
 }
 
 func (l *raftLog) lastTerm() Term {
 	if len(l.entries) == 0 {
-		return 0
+		return l.snapshotTerm
 	}
 	return l.entries[len(l.entries)-1].Term
 }
 
-func (l *raftLog) matches(index Index, term Term) bool {
-	if index == 0 {
-		return term == 0
+// termAt returns the term at index, including the virtual entry at snapshotIndex.
+// index must be in [snapshotIndex, lastIndex()].
+func (l *raftLog) termAt(index Index) Term {
+	if index == l.snapshotIndex {
+		return l.snapshotTerm
 	}
-	return index <= Index(len(l.entries)) && l.entries[index-1].Term == term
+	return l.entries[index-l.firstIndex()].Term
+}
+
+func (l *raftLog) matches(index Index, term Term) bool {
+	if index < l.snapshotIndex {
+		return true // compacted, so committed: identical on every node
+	}
+	return index <= l.lastIndex() && l.termAt(index) == term
 }
 
 // conflictHint is the follower side of fast backoff (§5.3, end of section). After a
@@ -46,10 +57,10 @@ func (l *raftLog) conflictHint(index Index) (Index, Term) {
 	if index > l.lastIndex() {
 		return l.lastIndex() + 1, 0
 	}
-	// Walk back to the first entry of the conflicting term. Index 0 (term 0) is never
-	// reached: matches(0, 0) always succeeds, so a conflict implies index >= 1.
+	// Walk back to the first entry of the conflicting term, never below firstIndex:
+	// matches always succeeds under snapshotIndex, so a conflict implies index >= firstIndex.
 	t := l.termAt(index)
-	for index > 1 && l.termAt(index-1) == t {
+	for index > l.firstIndex() && l.termAt(index-1) == t {
 		index--
 	}
 	return index, t
@@ -72,19 +83,11 @@ func (l *raftLog) retryIndex(conflictIndex Index, conflictTerm Term) Index {
 	return conflictIndex // we never had conflictTerm: skip the follower's whole term
 }
 
-// termAt returns the term at index, including the virtual entry at index 0.
-// index must not exceed lastIndex().
-func (l *raftLog) termAt(index Index) Term {
-	if index == 0 {
-		return 0
-	}
-	return l.entries[index-1].Term
-}
-
 // lastIndexOf returns the last index holding term, or 0 if term is absent. term must not
-// be 0: index 0 is virtual and never returned. Scans from the end, where recent terms are.
+// be 0: index 0 is virtual and never returned. Scans from the end, where recent terms are,
+// down to snapshotIndex: older terms are compacted.
 func (l *raftLog) lastIndexOf(term Term) Index {
-	for i := l.lastIndex(); i > 0; i-- {
+	for i := l.lastIndex(); i >= l.snapshotIndex && i > 0; i-- {
 		if l.termAt(i) == term {
 			return i
 		}
@@ -93,14 +96,14 @@ func (l *raftLog) lastIndexOf(term Term) Index {
 }
 
 // fromIndex returns a view of the suffix starting at index.
-// index must be in [1, lastIndex()+1]; lastIndex()+1 yields an empty suffix.
+// index must be in [firstIndex(), lastIndex()+1]; lastIndex()+1 yields an empty suffix.
 func (l *raftLog) fromIndex(index Index) []Entry {
-	return l.entries[index-1:]
+	return l.entries[index-l.firstIndex():]
 }
 
-// between returns a copy of the entries in (lo, hi]. Both must be in [0, lastIndex()].
+// between returns a copy of the entries in (lo, hi]. Both must be in [snapshotIndex, lastIndex()].
 func (l *raftLog) between(lo, hi Index) []Entry {
-	return slices.Clone(l.entries[lo:hi])
+	return slices.Clone(l.entries[lo-l.snapshotIndex : hi-l.snapshotIndex])
 }
 
 // entriesFrom returns entries from index on, at most maxBytes of Data,
@@ -130,11 +133,14 @@ func (l *raftLog) appendEntries(entries []Entry) Index {
 		}
 	}
 	for i, entry := range entries {
-		if entry.Index <= Index(len(l.entries)) {
-			if l.entries[entry.Index-1].Term == entry.Term {
+		if entry.Index <= l.snapshotIndex {
+			continue // compacted, so committed: already held
+		}
+		if entry.Index <= l.lastIndex() {
+			if l.termAt(entry.Index) == entry.Term {
 				continue
 			}
-			l.entries = l.entries[:entry.Index-1]
+			l.entries = l.entries[:entry.Index-l.firstIndex()]
 		}
 		l.entries = append(l.entries, entries[i:]...)
 		if l.written == 0 || entry.Index < l.written {
