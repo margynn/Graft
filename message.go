@@ -211,7 +211,8 @@ type InstallSnapshot struct {
 }
 
 type InstallSnapshotResponse struct {
-	Term Term
+	Term              Term
+	LastIncludedIndex Index
 }
 
 func (*RequestVote) Type() MessageType             { return MsgRequestVote }

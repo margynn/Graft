@@ -1,5 +1,35 @@
 package graft
 
+// replyingLeader returns the leader state if a response from a known peer belongs to
+// our current leadership, and records the peer as active (CheckQuorum).
+func (n *nodeState) replyingLeader(from NodeID, term Term) (*leader, bool) {
+	l, ok := n.role.(*leader)
+	if !ok || term != n.persistent.currentTerm {
+		return nil, false // no longer leader, or late reply to an older leadership
+	}
+	if !n.peers.contains(from) {
+		return nil, false
+	}
+	l.recentActive[from] = struct{}{}
+	return l, true
+}
+
+// confirm records that from holds our log up to index. It ignores an index past our
+// log rather than crash on a bad peer.
+func (n *nodeState) confirm(l *leader, from NodeID, index Index) []Output {
+	// Ignore an invalid acknowledgement from a peer rather than crashing
+	// the leader: a response cannot confirm entries absent from our log.
+	if index > n.persistent.log.lastIndex() {
+		return nil
+	}
+	l.acknowledge(from, index)
+	// Retry transfer when matchIndex equals lastIndex
+	if from == l.transferee {
+		return n.maybeSendTimeoutNow(l)
+	}
+	return nil
+}
+
 func (n *nodeState) onCompact(index Index) []Output {
 	if index <= n.persistent.log.snapshotIndex {
 		return nil // noop
@@ -9,4 +39,18 @@ func (n *nodeState) onCompact(index Index) []Output {
 	}
 	n.persistent.log.compact(index)
 	return nil
+}
+
+func (n *nodeState) onInstallSnapshot(from NodeID, m *InstallSnapshot) []Output {
+	return nil
+}
+
+func (n *nodeState) onInstallSnapshotResponse(from NodeID, m *InstallSnapshotResponse) []Output {
+	l, ok := n.replyingLeader(from, m.Term)
+	if !ok {
+		return nil
+	}
+	out := n.confirm(l, from, m.LastIncludedIndex)
+	n.advanceCommit()
+	return append(out, n.sendAppendEntries(from, l.nextIndex[from]))
 }

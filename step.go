@@ -122,6 +122,10 @@ func (n *nodeState) onReceive(env Envelope) []Output {
 		return n.onAppendEntriesResponse(env.From, m)
 	case *TimeoutNow:
 		return n.onTimeoutNow(env.From, m)
+	case *InstallSnapshot:
+		return n.onInstallSnapshot(env.From, m)
+	case *InstallSnapshotResponse:
+		return n.onInstallSnapshotResponse(env.From, m)
 	default:
 		return nil
 	}

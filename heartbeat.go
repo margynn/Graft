@@ -60,28 +60,13 @@ func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
 // onAppendEntriesResponse advances replication and commit progress. Any response
 // from a peer in the current term counts for CheckQuorum, including a rejection.
 func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesResponse) []Output {
-	l, ok := n.role.(*leader)
-	if !ok || m.Term != n.persistent.currentTerm {
-		return nil // no longer leader, or late reply to an older leadership
-	}
-	_, known := l.nextIndex[from]
-	if !known {
+	l, ok := n.replyingLeader(from, m.Term)
+	if !ok {
 		return nil
 	}
-	l.recentActive[from] = struct{}{}
-
 	var out []Output
 	if m.Success {
-		// Ignore an invalid acknowledgement from a peer rather than crashing
-		// the leader: a response cannot confirm entries absent from our log.
-		if m.MatchIndex > n.persistent.log.lastIndex() {
-			return nil
-		}
-		l.acknowledge(from, m.MatchIndex)
-		// Retry transfer when matchIndex equals lastIndex
-		if from == l.transferee {
-			out = append(out, n.maybeSendTimeoutNow(l)...)
-		}
+		out = n.confirm(l, from, m.MatchIndex)
 	} else {
 		// Fast backoff: the leader turns the follower's hint into a retry index using its
 		// own log (retryIndex), then backoff clamps it to safe bounds. A rejection
@@ -93,7 +78,6 @@ func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesRespons
 			out = append(out, n.sendAppendEntries(from, l.nextIndex[from]))
 		}
 	}
-
 	n.advanceCommit()
 	return out
 }
