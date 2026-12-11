@@ -18,8 +18,11 @@ func (l *raftLog) compact(index Index) {
 	term := l.termAt(index)
 	l.entries = slices.Clone(l.entries[index-l.snapshotIndex:]) // old offset; frees memory
 	l.snapshotIndex, l.snapshotTerm = index, term
-	if l.written != 0 && l.written <= index {
-		l.written = index + 1 // compacted entries are no longer to be written
+	l.snapshotIndex, l.snapshotTerm = index, term
+	if len(l.entries) > 0 {
+		l.written = index + 1 // base segment must carry the whole tail
+	} else {
+		l.written = 0
 	}
 }
 
