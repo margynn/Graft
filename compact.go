@@ -16,18 +16,13 @@ func (n *nodeState) replyingLeader(from NodeID, term Term) (*leader, bool) {
 
 // confirm records that from holds our log up to index. It ignores an index past our
 // log rather than crash on a bad peer.
-func (n *nodeState) confirm(l *leader, from NodeID, index Index) []Output {
+func (n *nodeState) confirm(l *leader, from NodeID, index Index) {
 	// Ignore an invalid acknowledgement from a peer rather than crashing
 	// the leader: a response cannot confirm entries absent from our log.
 	if index > n.persistent.log.lastIndex() {
-		return nil
+		return
 	}
 	l.acknowledge(from, index)
-	// Retry transfer when matchIndex equals lastIndex
-	if from == l.transferee {
-		return n.maybeSendTimeoutNow(l)
-	}
-	return nil
 }
 
 func (n *nodeState) onCompact(index Index) []Output {
@@ -50,7 +45,6 @@ func (n *nodeState) onInstallSnapshotResponse(from NodeID, m *InstallSnapshotRes
 	if !ok {
 		return nil
 	}
-	out := n.confirm(l, from, m.LastIncludedIndex)
-	n.advanceCommit()
-	return append(out, n.sendAppendEntries(from, l.nextIndex[from]))
+	n.confirm(l, from, m.LastIncludedIndex)
+	return []Output{n.sendAppendEntries(from, l.nextIndex[from])}
 }

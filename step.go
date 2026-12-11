@@ -28,6 +28,8 @@ func (n *nodeState) step(in Input) []Output {
 		out = n.onCompact(in.Index)
 	}
 
+	n.advanceCommit() // single point: matchIndex or leader log may have changed
+
 	// State after step is executed.
 	postTerm := n.persistent.currentTerm
 	postVotedFor := n.persistent.votedFor

@@ -27,7 +27,6 @@ func (n *nodeState) onPropose(p *Propose) []Output {
 		Index:   n.persistent.log.lastIndex() + 1,
 	}
 	n.persistent.log.appendEntries([]Entry{e})
-	n.advanceCommit() // single-node cluster: commits right away
 	result := []Output{
 		&ProposalResult{
 			ID:       p.ID,

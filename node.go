@@ -255,6 +255,14 @@ func (n *nodeState) becomeLeader() {
 	n.role = l
 	n.lead = n.id
 	n.elapsed = 0
+	// appends a no-op entry (§5.4.2, thesis §6.4): entries
+	// from earlier terms commit only with a current-term entry. Without it, they would wait for
+	// the next client proposal. The heartbeat replicates it, since nextIndex points to it.
+	n.persistent.log.appendEntries([]Entry{{
+		Content: EntryNoop{},
+		Term:    n.persistent.currentTerm,
+		Index:   n.persistent.log.lastIndex() + 1,
+	}})
 }
 
 // quorum is the majority size of the cluster, self included.
@@ -272,4 +280,30 @@ func (n *nodeState) checkQuorum(l *leader) {
 	}
 	clear(l.recentActive) // start a new window
 	n.elapsed = 0
+}
+
+// advanceCommit commits the highest eligible index replicated on a majority.
+func (n *nodeState) advanceCommit() {
+	l, ok := n.role.(*leader)
+	if !ok {
+		return
+	}
+	for index := n.persistent.log.lastIndex(); index > n.volatile.commitIndex; index-- {
+		// Only a current-term entry can be committed by counting replicas: an older one on a
+		// majority can still be overwritten by a leader with a later last term (§5.4.2,
+		// Figure 8). Committing a current-term entry also commits its entire prefix.
+		if n.persistent.log.termAt(index) != n.persistent.currentTerm {
+			continue
+		}
+		count := 1 // The leader itself holds every entry in its log.
+		for _, peer := range n.peers.all() {
+			if l.matchIndex[peer] >= index {
+				count++
+			}
+		}
+		if count >= n.quorum() {
+			n.volatile.commitIndex = index
+			break // Descending traversal found the highest eligible index.
+		}
+	}
 }

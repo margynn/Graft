@@ -64,46 +64,24 @@ func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesRespons
 	if !ok {
 		return nil
 	}
-	var out []Output
-	if m.Success {
-		out = n.confirm(l, from, m.MatchIndex)
-	} else {
-		// Fast backoff: the leader turns the follower's hint into a retry index using its
-		// own log (retryIndex), then backoff clamps it to safe bounds. A rejection
-		// without hint (ConflictIndex 0) falls back to just after the confirmed prefix.
-		retry := n.persistent.log.retryIndex(m.ConflictIndex, m.ConflictTerm)
-		if l.backoff(from, retry) {
-			// Retry only after a real backoff, avoiding a rejection loop at the
-			// lower bound. Delayed rejections may cause redundant retransmission.
-			out = append(out, n.sendAppendEntries(from, l.nextIndex[from]))
-		}
-	}
-	n.advanceCommit()
-	return out
-}
 
-// advanceCommit commits the highest eligible index replicated on a majority.
-func (n *nodeState) advanceCommit() {
-	l, ok := n.role.(*leader)
-	if !ok {
-		return
+	if m.Success {
+		n.confirm(l, from, m.MatchIndex)
+		if from == l.transferee { // Retry transfer when matchIndex equals lastIndex
+			return n.maybeSendTimeoutNow(l)
+		}
+		return nil
 	}
-	for index := n.persistent.log.lastIndex(); index > n.volatile.commitIndex; index-- {
-		// Only a current-term entry can be committed by counting replicas: an older one on a
-		// majority can still be overwritten by a leader with a later last term (§5.4.2,
-		// Figure 8). Committing a current-term entry also commits its entire prefix.
-		if n.persistent.log.termAt(index) != n.persistent.currentTerm {
-			continue
-		}
-		count := 1 // The leader itself holds every entry in its log.
-		for _, peer := range n.peers.all() {
-			if l.matchIndex[peer] >= index {
-				count++
-			}
-		}
-		if count >= n.quorum() {
-			n.volatile.commitIndex = index
-			break // Descending traversal found the highest eligible index.
-		}
+
+	// Fast backoff: the leader turns the follower's hint into a retry index using its
+	// own log (retryIndex), then backoff clamps it to safe bounds. A rejection
+	// without hint (ConflictIndex 0) falls back to just after the confirmed prefix.
+	var out []Output
+	retry := n.persistent.log.retryIndex(m.ConflictIndex, m.ConflictTerm)
+	if l.backoff(from, retry) {
+		// Retry only after a real backoff, avoiding a rejection loop at the
+		// lower bound. Delayed rejections may cause redundant retransmission.
+		out = append(out, n.sendAppendEntries(from, l.nextIndex[from]))
 	}
+	return out
 }

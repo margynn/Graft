@@ -20,6 +20,13 @@ func leaderAt(term Term) *nodeState {
 	n.persistent.currentTerm = term - 1
 	n.becomeCandidate()
 	n.becomeLeader()
+	// Settle the no-op as a real Step would, then as if peers replicated it.
+	n.persistent.log.takeWritten()
+	l := n.role.(*leader)
+	for _, p := range n.peers.all() {
+		l.acknowledge(p, n.persistent.log.lastIndex())
+	}
+	n.advanceCommit()
 	return n
 }
 
@@ -65,7 +72,11 @@ func TestStepLeaderTickSendsHeartbeats(t *testing.T) {
 	got := n.step(&Tick{})
 
 	hb := &AppendEntries{
-		Term: 2,
+		Term:         2,
+		PrevLogIndex: 1, // the settled no-op
+		PrevLogTerm:  2,
+		LeaderCommit: 1,
+		Entries:      []Entry{},
 	}
 	want := []Output{n.send(2, hb), n.send(3, hb)}
 	if !reflect.DeepEqual(got, want) {

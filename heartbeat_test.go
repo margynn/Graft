@@ -272,12 +272,12 @@ func TestAppendEntriesResponseAdvancesCommit(t *testing.T) {
 	t.Parallel()
 
 	n := leaderAt(2)
-	n.persistent.log.appendEntries([]Entry{{Index: 1, Term: 2, Content: EntryNoop{}}})
-	n.onAppendEntriesResponse(2, &AppendEntriesResponse{
-		Term: 2, Success: true, MatchIndex: 1,
-	})
-	if n.volatile.commitIndex != 1 {
-		t.Fatalf("commit = %d, want 1", n.volatile.commitIndex)
+	n.persistent.log.appendEntries([]Entry{{Index: 2, Term: 2, Content: EntryNoop{}}})
+	n.step(recv(2, &AppendEntriesResponse{
+		Term: 2, Success: true, MatchIndex: 2,
+	}))
+	if n.volatile.commitIndex != 2 {
+		t.Fatalf("commit = %d, want 2", n.volatile.commitIndex)
 	}
 }
 
@@ -425,7 +425,7 @@ func TestAppendEntriesResponseIgnored(t *testing.T) {
 			}
 			out := n.onAppendEntriesResponse(tt.from, &AppendEntriesResponse{Term: tt.term})
 			if len(out) != 0 || len(l.recentActive) != 0 ||
-				l.nextIndex[2] != 1 || len(l.nextIndex) != 2 {
+				l.nextIndex[2] != 2 || len(l.nextIndex) != 2 {
 				t.Fatal("ignored response changed replication or activity tracking")
 			}
 		})
