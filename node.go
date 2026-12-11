@@ -103,7 +103,7 @@ func validateMembers(id NodeID, peers []NodeID) error {
 func (o *options) validateRestore() error {
 	first := o.persist.SnapshotIndex + 1
 	for i, e := range o.persist.Entries {
-		if e.Index != first+Index(i+1) ||
+		if e.Index != first+Index(i) ||
 			(i > 0 && e.Term < o.persist.Entries[i-1].Term) ||
 			e.Term > o.persist.Term {
 			return fmt.Errorf(

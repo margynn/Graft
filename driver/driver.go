@@ -87,6 +87,7 @@ func New(
 		log:      o.logger.With(slog.Uint64("node", uint64(id))),
 		ctx:      ctx,
 		cancel:   cancel,
+		wg:       sync.WaitGroup{},
 	}
 
 	l := &loop{
@@ -97,6 +98,7 @@ func New(
 		reqc:     reqc,
 		proposec: proposec,
 		applyc:   applyc,
+		nextID:   0,
 		inflight: make(map[uint64]proposal),
 		pending:  make(map[graft.Index]waiter),
 		sender:   sender{transport: transport, timeout: o.sendTimeout, log: d.log},

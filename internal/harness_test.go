@@ -12,7 +12,26 @@ import (
 // seeds always run with `go test`, as fuzz corpus. Add here every seed that once failed,
 // so it stays a regression test. Fuzzing (see README) explores other seeds.
 var seeds = []uint64{
-	42,
+	0x42,
+	0xCAFE_BABE,
+	0xDEAD_BEEF,
+	0xBAD_C0DE,
+	0xC0FFEE,
+	0xFACE_FEED,
+	0xFEED_FACE,
+	0xBAAD_F00D,
+	0x8BAD_F00D,
+	0xDEAD_C0DE,
+	0xABAD_1DEA,
+	0xBADC_0FFE,
+	0xFEE1_DEAD,
+	0x600D_F00D,
+	0xCAFED00D,
+	0x1234_5678,
+	0x8765_4321,
+	0x0BAD_F00D,
+	0xA5A5_A5A5,
+	0x5A5A_5A5A,
 }
 
 // FuzzHarness fuzzes the cluster and verifies all invariants.
@@ -41,7 +60,7 @@ func FuzzHarness(f *testing.F) {
 
 		ids := c.IDs()
 
-		for tick := range 20 * graft.ElectionTicks {
+		for tick := range 30 * graft.ElectionTicks {
 			if err := c.Tick(); err != nil {
 				t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
 			}
@@ -68,6 +87,11 @@ func FuzzHarness(f *testing.F) {
 			term = max(term, c.Term(id))
 		}
 
-		t.Logf("seed=%d committed=%d term=%d", seed, c.CommittedCount(), term)
+		t.Logf("seed=%d committed=%d term=%d installs=%d",
+			seed,
+			c.CommittedCount(),
+			term,
+			c.Installs(),
+		)
 	})
 }

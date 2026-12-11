@@ -34,6 +34,28 @@ func (c *C) checkCommit(node *member, index graft.Index) error {
 	return nil
 }
 
+// checkCommitEntries checks Commit.Entries is exactly the disk log in (from, Index]:
+// from is the previous commit, or the snapshot when it skipped ahead (installed).
+func checkCommitEntries(m *member, cm *graft.Commit) error {
+	from := max(m.commit, m.disk.state.SnapshotIndex)
+	want := m.disk.state.Entries[from:cm.Index]
+	if len(cm.Entries) != len(want) {
+		return fmt.Errorf(
+			"commit %d: %d entries, want (%d, %d]",
+			cm.Index,
+			len(cm.Entries),
+			from,
+			cm.Index,
+		)
+	}
+	for i := range want {
+		if !sameEntry(cm.Entries[i], want[i]) {
+			return fmt.Errorf("commit %d: entry %d differs from disk", cm.Index, want[i].Index)
+		}
+	}
+	return nil
+}
+
 // checkLeader checks a node that is leader after its Step: it voted for itself, it is the
 // only leader of its term (Election Safety) and, newly elected, it holds every committed
 // entry (Leader Completeness).

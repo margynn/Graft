@@ -128,6 +128,8 @@ func (l *loop) step(ctx context.Context, inputs []graft.Input) error {
 			l.onSend(o.Envelope)
 		case *graft.ProposalResult:
 			l.onProposalResult(o)
+		default:
+			continue
 		}
 	}
 
@@ -180,7 +182,10 @@ func (l *loop) onSend(env graft.Envelope) {
 }
 
 func (l *loop) onCommit(ctx context.Context, entries []graft.Entry) {
-	b := commitBatch{entries: entries}
+	b := commitBatch{
+		entries: entries,
+		results: nil,
+	}
 	for _, e := range entries {
 		wait, ok := l.pending[e.Index]
 		if !ok {

@@ -227,7 +227,11 @@ func TestNewNodeRestoreSnapshot(t *testing.T) {
 		{name: "applied in tail", entries: tail, applied: 6, wantCommit: 6},
 		{name: "applied beyond tail", entries: tail, applied: 8, wantErr: true},
 		{name: "tail not after snapshot", entries: tail[1:], wantErr: true},
-		{name: "tail overlaps snapshot", entries: []Entry{{Index: 5, Term: 2, Content: EntryNoop{}}}, wantErr: true},
+		{
+			name:    "tail overlaps snapshot",
+			entries: []Entry{{Index: 5, Term: 2, Content: EntryNoop{}}},
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -249,7 +253,12 @@ func TestNewNodeRestoreSnapshot(t *testing.T) {
 			log := n.s.persistent.log
 			if log.snapshotIndex != 5 || log.termAt(5) != 2 ||
 				log.lastIndex() != 5+Index(len(tt.entries)) {
-				t.Fatalf("log: snapshot=%d/%d last=%d", log.snapshotIndex, log.snapshotTerm, log.lastIndex())
+				t.Fatalf(
+					"log: snapshot=%d/%d last=%d",
+					log.snapshotIndex,
+					log.snapshotTerm,
+					log.lastIndex(),
+				)
 			}
 			if got := n.s.volatile.commitIndex; got != tt.wantCommit {
 				t.Fatalf("commitIndex=%d, want %d", got, tt.wantCommit)

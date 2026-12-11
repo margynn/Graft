@@ -47,16 +47,19 @@ func (c *C) restart(id graft.NodeID) error {
 	if m.up() {
 		return nil
 	}
+	s := m.disk.state
+	s.Entries = s.Entries[s.SnapshotIndex:] // a real disk lost the compacted prefix
 	node, err := graft.NewNode(
 		id,
 		peers(c.ids, id),
 		graft.WithSeed(c.rng.Uint64()), // new timeouts on each boot, still deterministic
-		graft.WithState(m.disk.state),
+		graft.WithState(s),
 	)
 	if err != nil {
 		return fmt.Errorf("node %d restart: %w", id, err)
 	}
 	m.raft = node
+	m.raft, m.commit = node, s.SnapshotIndex // the snapshot survives the crash
 	return nil
 }
 

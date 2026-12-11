@@ -30,6 +30,7 @@ type C struct {
 	// Invariants (see invariants.go).
 	leaders   map[graft.Term]graft.NodeID // Election Safety: the leader of each term
 	committed []graft.Entry               // State Machine Safety: entries committed so far
+	installs  int                         // count the snapshot install
 }
 
 type member struct {
@@ -64,9 +65,15 @@ func New(n int, opts ...Option) (*C, error) {
 		committed: nil,
 		rng:       rand.New(rand.NewPCG(o.seed, 0)), //nolint:gosec // Timing jitter, not security.
 		opts:      o,
+		installs:  0,
 	}
 	for _, id := range c.ids {
-		node, err := graft.NewNode(id, peers(c.ids, id), graft.WithSeed(o.seed), graft.WithMaxBytePerMsg(64))
+		node, err := graft.NewNode(
+			id,
+			peers(c.ids, id),
+			graft.WithSeed(o.seed),
+			graft.WithMaxBytePerMsg(64),
+		)
 		if err != nil {
 			return nil, fmt.Errorf("node %d: %w", id, err)
 		}
@@ -154,6 +161,52 @@ func (c *C) Leaders() []graft.NodeID {
 		}
 	}
 	return ls
+}
+
+// Installs returns how many InstallSnapshot were sent.
+func (c *C) Installs() int { return c.installs }
+
+// Compact compacts id's log up to its commit index (the harness applies on commit).
+func (c *C) Compact(id graft.NodeID) error {
+	m, err := c.live(id)
+	if err != nil {
+		return err
+	}
+	_, err = c.step(id, &graft.Compact{Index: m.commit})
+	return err
+}
+
+// Propose submits a random command to id and returns its result, or ErrCrashed.
+func (c *C) Propose(id graft.NodeID) (*graft.ProposalResult, error) {
+	if _, err := c.live(id); err != nil {
+		return nil, nil //nolint:nilerr,nilnil // do not fail the harness
+	}
+	out, err := c.step(id, &graft.Propose{ID: 0, Data: randomBytes(c.rng, 16)})
+	if err != nil {
+		return nil, err
+	}
+	res, err := checkProposal(out)
+	if err != nil {
+		return nil, fmt.Errorf("node %d, input *graft.Propose: %w", id, err)
+	}
+	return res, nil
+}
+
+// Transfer asks leader from to hand leadership over to to, or returns ErrCrashed.
+func (c *C) Transfer(from, to graft.NodeID) error {
+	if _, err := c.live(from); err != nil {
+		return nil //nolint:nilerr // do not fail the harness
+	}
+	_, err := c.step(from, &graft.TransferLeadership{To: to})
+	return err
+}
+
+func randomBytes(r *rand.Rand, n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(r.Uint64()) //nolint:gosec // generator.
+	}
+	return b
 }
 
 // chance draws a fault with probability percent/100. A zero percent never draws, so a
