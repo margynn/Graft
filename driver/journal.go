@@ -20,12 +20,7 @@ type journal struct {
 }
 
 func newJournal(s Storage) *journal {
-	return &journal{
-		storage:       s,
-		snapshotIndex: 0,
-		next:          0,
-		first:         0,
-	}
+	return &journal{storage: s}
 }
 
 // open replays seg/0..seg/<last>, in order, into the state NewNode restores, and

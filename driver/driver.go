@@ -87,7 +87,6 @@ func New(
 		log:      o.logger.With(slog.Uint64("node", uint64(id))),
 		ctx:      ctx,
 		cancel:   cancel,
-		wg:       sync.WaitGroup{},
 	}
 
 	l := &loop{
@@ -98,7 +97,6 @@ func New(
 		reqc:     reqc,
 		proposec: proposec,
 		applyc:   applyc,
-		nextID:   0,
 		inflight: make(map[uint64]proposal),
 		pending:  make(map[graft.Index]waiter),
 		sender:   sender{transport: transport, timeout: o.sendTimeout, log: d.log},
@@ -125,6 +123,15 @@ func (d *D) spawn(fn func(ctx context.Context) error) {
 			d.cancel(err)
 		}
 	})
+}
+
+// stopErr is the error of a call interrupted by the driver stopping: the fatal error,
+// or ErrStopped.
+func (d *D) stopErr() error {
+	if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("driver: %w", err)
+	}
+	return ErrStopped
 }
 
 // Status returns the node's last durable state. It never blocks and may lag the node by
@@ -168,7 +175,7 @@ func (d *D) Deliver(ctx context.Context, payload []byte) error {
 	case <-ctx.Done():
 		return fmt.Errorf("driver: deliver: %w", ctx.Err())
 	case <-d.ctx.Done():
-		return ErrStopped
+		return d.stopErr()
 	}
 }
 
@@ -177,13 +184,6 @@ func (d *D) Deliver(ctx context.Context, payload []byte) error {
 //   - *NotLeaderError, ErrProposalLost: never applied, safe to retry.
 //   - any other error (ctx, stop, fatal): outcome unknown, command may be applied.
 func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
-	stopped := func() error {
-		if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
-			return fmt.Errorf("driver: %w", err) // fatal error
-		}
-		return ErrStopped
-	}
-
 	p := proposal{
 		data:     command,
 		accepted: make(chan *graft.ProposalResult, 1),
@@ -195,7 +195,7 @@ func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
 	case <-ctx.Done():
 		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
 	case <-d.ctx.Done():
-		return nil, stopped()
+		return nil, d.stopErr()
 	}
 
 	select { // accepted or redirected
@@ -206,7 +206,7 @@ func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
 	case <-ctx.Done():
 		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
 	case <-d.ctx.Done():
-		return nil, stopped()
+		return nil, d.stopErr()
 	}
 
 	select { // applied or lost
@@ -218,24 +218,19 @@ func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
 	case <-ctx.Done():
 		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
 	case <-d.ctx.Done():
-		return nil, stopped()
+		return nil, d.stopErr()
 	}
 }
 
+// Transfer asks the node, if leader, to hand leadership to to. It returns once the
+// request is queued, not when the transfer completes: watch Status for the outcome.
 func (d *D) Transfer(ctx context.Context, to graft.NodeID) error {
-	stopped := func() error {
-		if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
-			return fmt.Errorf("driver: %w", err) // fatal error
-		}
-		return ErrStopped
-	}
-	transfer := &graft.TransferLeadership{To: to}
 	select {
-	case d.reqc <- transfer:
+	case d.reqc <- &graft.TransferLeadership{To: to}:
 	case <-ctx.Done():
-		return fmt.Errorf("driver: execute: %w", ctx.Err())
+		return fmt.Errorf("driver: transfer: %w", ctx.Err())
 	case <-d.ctx.Done():
-		return stopped()
+		return d.stopErr()
 	}
 	return nil
 }

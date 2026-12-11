@@ -89,17 +89,23 @@ func (l *loop) propose(p proposal) graft.Input {
 // performs the other outputs. Nothing leaves the loop before the write: a Send or a
 // result must never expose state that is not durable. Only a journal error is returned.
 func (l *loop) step(ctx context.Context, inputs []graft.Input) error {
-	var outputs []graft.Output
-	var persist graft.Persist
-	persisted := false
+	var (
+		persist   graft.Persist
+		persisted bool
+		outputs   []graft.Output // Send, ProposalResult
+		commits   []*graft.Commit
+	)
 	for _, in := range inputs {
 		for _, out := range l.node.Step(in) {
-			if p, ok := out.(*graft.Persist); ok {
-				mergePersist(&persist, *p)
+			switch o := out.(type) {
+			case *graft.Persist:
+				mergePersist(&persist, *o)
 				persisted = true
-				continue
+			case *graft.Commit:
+				commits = append(commits, o)
+			default:
+				outputs = append(outputs, o)
 			}
-			outputs = append(outputs, out)
 		}
 	}
 
@@ -122,19 +128,12 @@ func (l *loop) step(ctx context.Context, inputs []graft.Input) error {
 			l.onSend(o.Envelope)
 		case *graft.ProposalResult:
 			l.onProposalResult(o)
-		default:
-			continue
 		}
 	}
 
 	// commit last
-	for _, out := range outputs {
-		switch o := out.(type) {
-		case *graft.Commit:
-			l.onCommit(ctx, o.Entries)
-		default:
-			continue
-		}
+	for _, c := range commits {
+		l.onCommit(ctx, c.Entries)
 	}
 
 	return nil
@@ -144,6 +143,11 @@ func (l *loop) step(ctx context.Context, inputs []graft.Input) error {
 // VotedFor win, and p's entries replace acc's suffix from their first index on.
 func mergePersist(acc *graft.Persist, p graft.Persist) {
 	acc.Term, acc.VotedFor = p.Term, p.VotedFor
+	if p.SnapshotIndex > acc.SnapshotIndex { // base: replaces the whole log
+		acc.SnapshotIndex, acc.SnapshotTerm = p.SnapshotIndex, p.SnapshotTerm
+		acc.Entries = p.Entries
+		return
+	}
 	if len(p.Entries) == 0 {
 		return // log unchanged
 	}
@@ -176,10 +180,7 @@ func (l *loop) onSend(env graft.Envelope) {
 }
 
 func (l *loop) onCommit(ctx context.Context, entries []graft.Entry) {
-	b := commitBatch{
-		entries: entries,
-		results: nil,
-	}
+	b := commitBatch{entries: entries}
 	for _, e := range entries {
 		wait, ok := l.pending[e.Index]
 		if !ok {
