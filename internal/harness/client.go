@@ -12,7 +12,7 @@ func (c *C) Propose(id graft.NodeID) (*graft.ProposalResult, error) {
 	if _, err := c.live(id); err != nil {
 		return nil, nil //nolint:nilerr,nilnil // do not fail the harness
 	}
-	out, err := c.step(id, &graft.Propose{ID: 0, Data: randomBytes(c.rng, 32)})
+	out, err := c.step(id, &graft.Propose{ID: 0, Data: randomBytes(c.rng, 16)})
 	if err != nil {
 		return nil, err
 	}

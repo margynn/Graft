@@ -126,6 +126,7 @@ func (l *raftLog) entriesFrom(index Index, maxBytes uint64) []Entry {
 		if ed, ok := e.Content.(EntryPropose); ok {
 			size += uint64(len(ed.Data))
 		}
+		// Ensures at least 1 entry is send (progress the cluster)
 		if i > 0 && size > maxBytes {
 			return ents[:i]
 		}

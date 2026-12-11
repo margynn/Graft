@@ -66,7 +66,7 @@ func New(n int, opts ...Option) (*C, error) {
 		opts:      o,
 	}
 	for _, id := range c.ids {
-		node, err := graft.NewNode(id, peers(c.ids, id), graft.WithSeed(o.seed))
+		node, err := graft.NewNode(id, peers(c.ids, id), graft.WithSeed(o.seed), graft.WithMaxBytePerMsg(64))
 		if err != nil {
 			return nil, fmt.Errorf("node %d: %w", id, err)
 		}
