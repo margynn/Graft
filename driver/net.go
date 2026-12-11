@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/margynn/graft"
+	"github.com/margynn/graft/driver/internal/codec"
 )
 
 // sender holds what a Send needs; stateless, shared by every peer.
@@ -25,9 +26,11 @@ func (s *sender) deliver(ctx context.Context, env graft.Envelope) {
 	} else {
 		ctx, cancel := context.WithTimeout(ctx, s.timeout)
 		defer cancel()
-		err = s.transport.Send(ctx, env.To, EncodeEnvelope(env))
+		err = s.transport.Send(ctx, env.To, codec.EncodeFrame(&codec.Envelope{Envelope: env}))
 	}
-	s.log.Debug("send failed", slog.Uint64("to", uint64(env.To)), slog.Any("err", err))
+	if err != nil {
+		s.log.Debug("send failed", slog.Uint64("to", uint64(env.To)), slog.Any("err", err))
+	}
 }
 
 const chunkSize = 16 // 16bytes
@@ -51,14 +54,14 @@ func (s *sender) sendSnapshot(
 		if err != nil && !done {
 			return err
 		}
-		chunk := snapshotChunk{
+		chunk := &codec.Chunk{
 			Msg:    env,
 			Offset: offset,
 			Data:   buf[:n],
 			Done:   done,
 		}
 		sctx, cancel := context.WithTimeout(ctx, timeout)
-		err = s.transport.Send(sctx, env.To, EncodeSnapshotChunk(chunk))
+		err = s.transport.Send(sctx, env.To, codec.EncodeFrame(chunk))
 		cancel()
 
 		if err != nil {

@@ -2,13 +2,12 @@ package driver
 
 import (
 	"context"
-	"encoding/binary"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/margynn/graft"
+	"github.com/margynn/graft/driver/internal/codec"
 )
 
 // journal maps Persist outputs onto Storage: one segment per Persist, replayed in order.
@@ -44,7 +43,7 @@ func (j *journal) open(ctx context.Context) (graft.Persist, error) {
 		if data == nil {
 			return graft.Persist{}, fmt.Errorf("segment %d missing (last is %d)", i, next-1)
 		}
-		seg, err := DecodeSegment(data)
+		seg, err := codec.DecodeSegment(data)
 		if err != nil {
 			return graft.Persist{}, fmt.Errorf("decode segment %d: %w", i, err)
 		}
@@ -104,7 +103,7 @@ func parseSegKey(key string) (uint64, error) {
 // write durably appends p as seg/<next>.
 func (j *journal) write(ctx context.Context, p graft.Persist) error {
 	key := segKey(j.next)
-	if err := j.storage.Put(ctx, key, EncodeSegment(p)); err != nil {
+	if err := j.storage.Put(ctx, key, codec.EncodeSegment(p)); err != nil {
 		return fmt.Errorf("journal write %v: %w", key, err)
 	}
 	j.next++ // only once durable: no gap on a failed Put
@@ -148,47 +147,5 @@ func build(segs []graft.Persist) (graft.Persist, error) {
 	return state, nil
 }
 
-func EncodeSegment(p graft.Persist) []byte {
-	// Wire format:
-	//
-	//   segment = term:uvarint
-	//           | votedFor:uvarint
-	//           | snapshotIndex:uvarint
-	//           | snapshotTerm:uvarint
-	//           | entries (see encodeEntries)
-	//           | crc32c:u32le
-	//
-	// CRC32C covers all preceding bytes.
-
-	b := []byte{}
-	b = binary.AppendUvarint(b, uint64(p.Term))
-	b = binary.AppendUvarint(b, uint64(p.VotedFor))
-	b = binary.AppendUvarint(b, uint64(p.SnapshotIndex))
-	b = binary.AppendUvarint(b, uint64(p.SnapshotTerm))
-	b = append(b, encodeEntries(p.Entries)...)
-	return appendIntegrityChecksum(b)
-}
-
-func DecodeSegment(b []byte) (_ graft.Persist, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("decode segment: %v", r)
-		}
-	}()
-	b = verifyIntegrityChecksum(b)
-	term := uvarint(&b)
-	votedFor := uvarint(&b)
-	snapshotIndex := uvarint(&b)
-	snapshotTerm := uvarint(&b)
-	entries := decodeEntries(&b)
-	if len(b) != 0 {
-		return graft.Persist{}, errors.New("trailing bytes")
-	}
-	return graft.Persist{
-		Term:          graft.Term(term),
-		VotedFor:      graft.NodeID(votedFor),
-		SnapshotIndex: graft.Index(snapshotIndex),
-		SnapshotTerm:  graft.Term(snapshotTerm),
-		Entries:       entries,
-	}, nil
-}
+// DecodeSegment decodes a stored segment value, for tools that inspect Storage.
+func DecodeSegment(b []byte) (graft.Persist, error) { return codec.DecodeSegment(b) }

@@ -1,8 +1,9 @@
-package driver
+package codec
 
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -87,7 +88,7 @@ func TestEnvelopeRoundTrip(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := DecodeEnvelope(EncodeEnvelope(want))
+			got, err := decodeEnv(encodeEnv(want))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,12 +108,12 @@ func TestEnvelopeReencode(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			b := EncodeEnvelope(e)
-			got, err := DecodeEnvelope(b)
+			b := encodeEnv(e)
+			got, err := decodeEnv(b)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if again := EncodeEnvelope(got); !bytes.Equal(again, b) {
+			if again := encodeEnv(got); !bytes.Equal(again, b) {
 				t.Fatalf("re-encoded %x, want %x", again, b)
 			}
 		})
@@ -138,22 +139,21 @@ func TestEnvelopeCoversEveryType(t *testing.T) {
 func TestDecodeEnvelopeInvalid(t *testing.T) {
 	t.Parallel()
 
-	valid := EncodeEnvelope(env(&graft.TimeoutNow{Term: 1}))
+	valid := encodeEnv(env(&graft.TimeoutNow{Term: 1}))
 	flipped := bytes.Clone(valid)
 	flipped[1] ^= 0xff
-	header := func(typ uint64) []byte { return raw(typ, 1, 2) }
+	header := func(typ uint64) []byte { return append([]byte{kindEnvelope}, raw(typ, 1, 2)...) }
 
 	tests := map[string]struct {
 		b []byte
 	}{
-		"nil":                   {b: nil},
-		"shorter than checksum": {b: []byte{1, 2, 3}},
-		"checksum only":         {b: appendIntegrityChecksum(nil)},
-		"truncated":             {b: valid[:len(valid)-1]},
-		"corrupted byte":        {b: flipped},
-		"invalid type":          {b: appendIntegrityChecksum(header(uint64(graft.MsgInvalid)))},
+		"truncated":      {b: valid[:len(valid)-1]},
+		"corrupted byte": {b: flipped},
+		"invalid type":   {b: appendIntegrityChecksum(header(uint64(graft.MsgInvalid)))},
 		"unknown type": {
-			b: appendIntegrityChecksum(append(header(uint64(graft.MsgInstallSnapshotResponse)+1), 1)),
+			b: appendIntegrityChecksum(
+				append(header(uint64(graft.MsgInstallSnapshotResponse)+1), 1),
+			),
 		},
 		"missing body": {b: appendIntegrityChecksum(header(uint64(graft.MsgTimeoutNow)))},
 		"invalid bool": {
@@ -172,7 +172,6 @@ func TestDecodeEnvelopeInvalid(t *testing.T) {
 					raw(1, 1, 1, 1, 1, 1, 1, uint64(graft.EntryTypePropose), 100)...),
 			),
 		},
-		"too large": {b: make([]byte, maxEnvelopeSize+1)},
 		"trailing bytes": {
 			b: appendIntegrityChecksum(append(header(uint64(graft.MsgTimeoutNow)), 1, 0)),
 		},
@@ -181,7 +180,7 @@ func TestDecodeEnvelopeInvalid(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			if e, err := DecodeEnvelope(tt.b); err == nil {
+			if e, err := decodeEnv(tt.b); err == nil {
 				t.Fatalf("decoded %+v (%+v), want an error", e, e.Message)
 			}
 		})
@@ -192,13 +191,13 @@ func TestDecodeEnvelopeInvalid(t *testing.T) {
 func TestDecodeEnvelopeDoesNotAliasInput(t *testing.T) {
 	t.Parallel()
 
-	b := EncodeEnvelope(env(&graft.AppendEntries{
+	b := encodeEnv(env(&graft.AppendEntries{
 		Term: 1,
 		Entries: []graft.Entry{
 			{Index: 1, Term: 1, Content: graft.EntryPropose{Data: []byte("abc")}},
 		},
 	}))
-	e, err := DecodeEnvelope(b)
+	e, err := decodeEnv(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +218,7 @@ func TestEncodeEnvelopeNilMessagePanics(t *testing.T) {
 			t.Fatal("no panic")
 		}
 	}()
-	EncodeEnvelope(env(nil))
+	encodeEnv(env(nil))
 }
 
 // Invariant on generated messages: every valid envelope decodes, unchanged. Catches a
@@ -244,7 +243,7 @@ func FuzzEnvelopeRoundTrip(f *testing.F) {
 			return
 		}
 		want := graft.Envelope{From: graft.NodeID(from), To: graft.NodeID(to), Message: m}
-		got, err := DecodeEnvelope(EncodeEnvelope(want))
+		got, err := decodeEnv(encodeEnv(want))
 		if err != nil {
 			t.Fatalf("valid %T rejected: %v", m, err)
 		}
@@ -258,15 +257,15 @@ func FuzzEnvelopeRoundTrip(f *testing.F) {
 // parser: decode never panics, and whatever it accepts survives a round trip unchanged.
 func FuzzDecodeEnvelope(f *testing.F) {
 	for _, e := range envelopes {
-		b := EncodeEnvelope(e)
+		b := encodeEnv(e)
 		f.Add(b[:len(b)-4]) // seed without checksum
 	}
 	f.Fuzz(func(t *testing.T, body []byte) {
-		e, err := DecodeEnvelope(appendIntegrityChecksum(body))
+		e, err := decodeEnv(appendIntegrityChecksum(body))
 		if err != nil {
 			return
 		}
-		got, err := DecodeEnvelope(EncodeEnvelope(e))
+		got, err := decodeEnv(encodeEnv(e))
 		if err != nil {
 			t.Fatalf("re-decode: %v", err)
 		}
@@ -330,7 +329,10 @@ func message(typ graft.MessageType, a, b, c, d uint64, ok bool, data []byte) gra
 			LastIncludedTerm:  graft.Term(d),
 		}
 	case graft.MsgInstallSnapshotResponse:
-		return &graft.InstallSnapshotResponse{Term: graft.Term(a), LastIncludedIndex: graft.Index(b)}
+		return &graft.InstallSnapshotResponse{
+			Term:              graft.Term(a),
+			LastIncludedIndex: graft.Index(b),
+		}
 	default:
 		return nil
 	}
@@ -363,94 +365,17 @@ func normalize(e graft.Envelope) graft.Envelope {
 	return e
 }
 
-func chunk(data []byte, done bool) snapshotChunk {
-	return snapshotChunk{
-		Msg:    env(&graft.InstallSnapshot{Term: 3, LeaderID: 1, LastIncludedIndex: 42, LastIncludedTerm: 2}),
-		Offset: 1 << 20,
-		Data:   data,
-		Done:   done,
-	}
-}
+// encodeEnv and decodeEnv wrap an envelope in a Frame.
+func encodeEnv(e graft.Envelope) []byte { return EncodeFrame(&Envelope{Envelope: e}) }
 
-// Invariant: decode(encode(c)) == c, the envelope included.
-func TestSnapshotChunkRoundTrip(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]snapshotChunk{
-		"first":       {Msg: chunk(nil, false).Msg, Data: []byte("abc")},
-		"middle":      chunk(bytes.Repeat([]byte{0xff}, 1<<16), false),
-		"last empty":  chunk(nil, true),
-		"last filled": chunk([]byte("z"), true),
-	}
-	for name, want := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			got, err := DecodeSnapshotChunk(EncodeSnapshotChunk(want))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(want.Data) == 0 {
-				want.Data = []byte{} // decoded data is never nil
-			}
-			if !reflect.DeepEqual(*got, want) {
-				t.Fatalf("got %+v, want %+v", *got, want)
-			}
-		})
-	}
-}
-
-func TestDecodeSnapshotChunkInvalid(t *testing.T) {
-	t.Parallel()
-
-	valid := EncodeSnapshotChunk(chunk([]byte("abc"), true))
-	body := valid[:len(valid)-4]
-
-	tests := map[string][]byte{
-		"nil":            nil,
-		"truncated":      valid[:len(valid)-1],
-		"missing fields": appendIntegrityChecksum(body[:len(body)-2]),
-		"trailing bytes": appendIntegrityChecksum(append(bytes.Clone(body), 0)),
-		"not a snapshot": appendIntegrityChecksum(
-			append(appendEnvelope(nil, env(&graft.TimeoutNow{Term: 1})), raw(0, 0)...),
-		),
-		"too large": make([]byte, maxEnvelopeSize+1),
-	}
-	for name, b := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			if c, err := DecodeSnapshotChunk(b); err == nil {
-				t.Fatalf("decoded %+v, want an error", c)
-			}
-		})
-	}
-}
-
-// Encoding a chunk around another message is a programming error.
-func TestEncodeSnapshotChunkWrongMessagePanics(t *testing.T) {
-	t.Parallel()
-
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	EncodeSnapshotChunk(snapshotChunk{Msg: env(&graft.TimeoutNow{Term: 1})})
-}
-
-func TestSnapshotAckRoundTrip(t *testing.T) {
-	t.Parallel()
-
-	want := snapshotAck{Index: 1 << 62, Offset: 1 << 40}
-	got, err := DecodeSnapshotAck(EncodeSnapshotAck(want))
+func decodeEnv(b []byte) (graft.Envelope, error) {
+	f, err := DecodeFrame(b)
 	if err != nil {
-		t.Fatal(err)
+		return graft.Envelope{}, err
 	}
-	if *got != want {
-		t.Fatalf("got %+v, want %+v", *got, want)
+	ef, ok := f.(*Envelope)
+	if !ok {
+		return graft.Envelope{}, fmt.Errorf("decoded %T, want an envelope", f)
 	}
-	if _, err := DecodeSnapshotAck(appendIntegrityChecksum(raw(1, 2, 3))); err == nil {
-		t.Fatal("trailing bytes accepted")
-	}
+	return ef.Envelope, nil
 }

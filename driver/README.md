@@ -38,7 +38,7 @@ Adapters:
 - `Transport`: `Send`. Route bytes to the peer's `Deliver`, honor deadlines and authenticate peers.
 - `StateMachine`: `LastApplied`, `Apply`. Apply deterministically; persist the applied index atomically with its effects. Business failures belong in the result, not the returned error.
 
-Options: `WithTickInterval` (default `100ms`), `WithSendTimeout` (`150ms`), `WithLogger` (discard). `EncodeEnvelope` / `DecodeEnvelope` and `EncodeSegment` / `DecodeSegment` expose the wire and journal codecs.
+Options: `WithTickInterval` (default `100ms`), `WithSendTimeout` (`150ms`), `WithLogger` (discard). `DecodeSegment` decodes a stored segment, for tools that inspect Storage. Codecs live in `internal/codec`.
 
 **Retries:** `NotLeaderError` (with a leader hint) and `ErrProposalLost` are safe to retry. Other errors, including cancellation, leave the outcome unknown: the command may still be applied.
 

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/margynn/graft"
+	"github.com/margynn/graft/driver/internal/codec"
 )
 
 // Driver runs a graft.Node. It holds only the public API and the lifecycle: the Node
@@ -171,17 +172,28 @@ func (d *D) Stop() error {
 // Security: a checksum rejects corrupted payloads, not forged ones. The transport must
 // authenticate peers (e.g. mTLS, private network) before calling Deliver.
 func (d *D) Deliver(ctx context.Context, payload []byte) error {
-	env, err := DecodeEnvelope(payload)
+	f, err := codec.DecodeFrame(payload)
 	if err != nil {
 		d.log.Warn("invalid payload dropped", slog.Any("err", err))
 		return fmt.Errorf("driver: deliver: %w", err)
 	}
-	input := &graft.Receive{Envelope: env}
+	switch f := f.(type) {
+	case *codec.Envelope:
+		return d.submit(ctx, "deliver", &graft.Receive{Envelope: f.Envelope})
+	case *codec.Chunk, *codec.Ack:
+		return nil // TODO: route to the snapshot receiver / sender
+	}
+	return nil
+}
+
+// submit queues in for the loop, unless ctx or the driver is done. op names the caller
+// in the error.
+func (d *D) submit(ctx context.Context, op string, in graft.Input) error {
 	select {
-	case d.reqc <- input:
+	case d.reqc <- in:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("driver: deliver: %w", ctx.Err())
+		return fmt.Errorf("driver: %s: %w", op, ctx.Err())
 	case <-d.ctx.Done():
 		return d.stopErr()
 	}
@@ -233,12 +245,5 @@ func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
 // Transfer asks the node, if leader, to hand leadership to to. It returns once the
 // request is queued, not when the transfer completes: watch Status for the outcome.
 func (d *D) Transfer(ctx context.Context, to graft.NodeID) error {
-	select {
-	case d.reqc <- &graft.TransferLeadership{To: to}:
-	case <-ctx.Done():
-		return fmt.Errorf("driver: transfer: %w", ctx.Err())
-	case <-d.ctx.Done():
-		return d.stopErr()
-	}
-	return nil
+	return d.submit(ctx, "transfer", &graft.TransferLeadership{To: to})
 }
