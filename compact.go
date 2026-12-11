@@ -37,7 +37,27 @@ func (n *nodeState) onCompact(index Index) []Output {
 }
 
 func (n *nodeState) onInstallSnapshot(from NodeID, m *InstallSnapshot) []Output {
-	return nil
+	// 1. Leader: reject a stale one, otherwise follow it (§5.2).
+	if m.Term < n.persistent.currentTerm {
+		return []Output{
+			n.send(from,
+				&InstallSnapshotResponse{
+					Term:              n.persistent.currentTerm,
+					LastIncludedIndex: 0,
+				}),
+		}
+	}
+	n.becomeFollower(m.Term, from)
+
+	// 2. Log: adopt the snapshot unless we already hold it (committed prefix).
+	if m.LastIncludedIndex > n.volatile.commitIndex {
+		n.persistent.log.install(m.LastIncludedIndex, m.LastIncludedTerm)
+		n.volatile.commitIndex = m.LastIncludedIndex
+	}
+	return []Output{n.send(from, &InstallSnapshotResponse{
+		Term:              n.persistent.currentTerm,
+		LastIncludedIndex: m.LastIncludedIndex,
+	})}
 }
 
 func (n *nodeState) onInstallSnapshotResponse(from NodeID, m *InstallSnapshotResponse) []Output {

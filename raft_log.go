@@ -17,13 +17,26 @@ type raftLog struct {
 func (l *raftLog) compact(index Index) {
 	term := l.termAt(index)
 	l.entries = slices.Clone(l.entries[index-l.snapshotIndex:]) // old offset; frees memory
-	l.snapshotIndex, l.snapshotTerm = index, term
-	l.snapshotIndex, l.snapshotTerm = index, term
+	l.snapshotIndex = index
+	l.snapshotTerm = term
 	if len(l.entries) > 0 {
 		l.written = index + 1 // base segment must carry the whole tail
 	} else {
 		l.written = 0
 	}
+}
+
+// install adopts a snapshot at index: keeps the suffix if the log holds index with
+// term (§7), otherwise discards the whole log.
+func (l *raftLog) install(index Index, term Term) {
+	if index <= l.lastIndex() && l.termAt(index) == term {
+		l.compact(index)
+		return
+	}
+	l.entries = nil
+	l.snapshotIndex = index
+	l.snapshotTerm = term
+	l.written = 0
 }
 
 func (l *raftLog) firstIndex() Index { return l.snapshotIndex + 1 }

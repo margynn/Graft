@@ -53,9 +53,10 @@ func (n *nodeState) step(in Input) []Output {
 	}
 	// Last: the caller applies after persisting this Step (see Commit).
 	if postCommitted > preCommitted {
+		lo := max(preCommitted, n.persistent.log.snapshotIndex) // installed: applied by Restore
 		out = append(out, &Commit{
 			Index:   postCommitted,
-			Entries: n.persistent.log.between(preCommitted, postCommitted),
+			Entries: n.persistent.log.between(lo, postCommitted),
 		})
 	}
 	return out
