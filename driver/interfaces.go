@@ -2,16 +2,13 @@ package driver
 
 import (
 	"context"
+	"io"
 
 	"github.com/margynn/graft"
 )
 
 // Storage is a durable key -> blob store. The driver owns every key and byte; the
-// implementer only stores them.
-//
-// One rule: Put is atomic and durable. When it returns nil, a later Get (even after a
-// crash) sees the new value; if it fails or crashes, Get sees the old value or the new
-// one, never a mix.
+// implementer only stores them. Put and Delete must be atomic.
 type Storage interface {
 	// Put replaces key's value.
 	Put(ctx context.Context, key string, value []byte) error
@@ -51,4 +48,9 @@ type StateMachine interface {
 
 	// Apply applies command at index and persists index atomically with the state.
 	Apply(ctx context.Context, index graft.Index, command []byte) ([]byte, error)
+}
+
+type Snapshotter interface {
+	Snapshot(ctx context.Context) (graft.Index, io.ReadCloser, error)
+	Restore(ctx context.Context, index graft.Index, reader io.Reader) error
 }
