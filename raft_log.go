@@ -119,12 +119,12 @@ func (l *raftLog) between(lo, hi Index) []Entry {
 
 // entriesFrom returns entries from index on, at most maxBytes of Data,
 // but always at least one entry so replication cannot stall.
-func (l *raftLog) entriesFrom(index Index, maxBytes int) []Entry {
+func (l *raftLog) entriesFrom(index Index, maxBytes uint64) []Entry {
 	ents := l.fromIndex(index)
-	size := 0
+	var size uint64 = 0
 	for i, e := range ents {
 		if ed, ok := e.Content.(EntryPropose); ok {
-			size += len(ed.Data)
+			size += uint64(len(ed.Data))
 		}
 		if i > 0 && size > maxBytes {
 			return ents[:i]

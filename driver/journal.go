@@ -49,12 +49,15 @@ func (j *journal) open(ctx context.Context) (graft.Persist, error) {
 
 // count returns the number of segments: the highest stored number + 1, 0 if none.
 func (j *journal) count(ctx context.Context) (uint64, error) {
-	keys, err := j.storage.List(ctx, segPrefix) // any order
+	keys, err := j.storage.List(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("storage list: %w", err)
 	}
 	var n uint64
 	for _, key := range keys {
+		if !strings.HasPrefix(key, segPrefix) {
+			continue // other driver keys (meta, …)
+		}
 		i, err := parseSegKey(key)
 		if err != nil {
 			return 0, err

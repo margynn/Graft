@@ -297,7 +297,7 @@ func TestRaftLogEntriesFrom(t *testing.T) {
 	}
 	cases := map[string]struct {
 		index    Index
-		maxBytes int
+		maxBytes uint64
 		want     []Entry
 	}{
 		"all entries fit": {

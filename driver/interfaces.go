@@ -19,8 +19,11 @@ type Storage interface {
 	// Get returns key's value, or nil and no error if key is absent.
 	Get(ctx context.Context, key string) ([]byte, error)
 
-	// List returns every key starting with prefix, in any order.
-	List(ctx context.Context, prefix string) ([]string, error)
+	// Delete removes key. Deleting an absent key is not an error.
+	Delete(ctx context.Context, key string) error
+
+	// List returns every key, in any order.
+	List(ctx context.Context) ([]string, error)
 }
 
 // Transport moves opaque bytes between nodes.

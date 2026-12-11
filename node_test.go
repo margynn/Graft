@@ -8,7 +8,7 @@ import (
 func TestBecomeLeaderInitializesNextIndex(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	n.persistent.log = raftLog{
 		entries: []Entry{
 			{Index: 1, Term: 1, Content: EntryNoop{}},
@@ -29,7 +29,7 @@ func TestBecomeLeaderInitializesNextIndex(t *testing.T) {
 func TestTransitions(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 
 	n.becomeCandidate()
 	c, ok := n.role.(*candidate)

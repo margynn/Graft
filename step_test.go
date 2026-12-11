@@ -16,7 +16,7 @@ func recv(from NodeID, m Message) *Receive {
 }
 
 func leaderAt(term Term) *nodeState {
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	n.persistent.currentTerm = term - 1
 	n.becomeCandidate()
 	n.becomeLeader()
@@ -34,7 +34,7 @@ func TestStepPersistsOnceFirst(t *testing.T) {
 	t.Parallel()
 
 	// Higher term (step-down) and vote grant in the same Step: one PersistState, first.
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	got := n.step(recv(2, &RequestVote{
 		Term: 5,
 	}))
@@ -99,7 +99,7 @@ func TestStepHeartbeatRecordsLeader(t *testing.T) {
 	t.Parallel()
 
 	// Candidate hears a leader of the same term: follows it, keeps its vote.
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	n.becomeCandidate()
 	n.step(recv(2, &AppendEntries{
 		Term: 1,

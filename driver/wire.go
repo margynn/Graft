@@ -377,3 +377,17 @@ func DecodeEnvelope(b []byte) (_ graft.Envelope, err error) {
 		To:      graft.NodeID(to),
 	}, nil
 }
+
+// snapshotChunk carries Data at Offset of the snapshot at Msg's LastIncludedIndex.
+type snapshotChunk struct {
+	Msg    graft.Envelope // the core's *InstallSnapshot, untouched
+	Offset uint64
+	Data   []byte
+	Done   bool
+}
+
+// snapshotAck tells the leader the follower holds every byte below Offset.
+type snapshotAck struct {
+	Index  graft.Index // snapshot being transferred
+	Offset uint64      // next expected byte
+}

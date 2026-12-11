@@ -153,9 +153,6 @@ type PreVoteResponse struct {
 	VoteGranted bool
 }
 
-// Limit the size of AppendEntries messages over the wire.
-const MaxBytesPerMsg = 32 << 10 // 32 Kib
-
 // AppendEntries is sent by the leader (Envelope.From) to replicate entries; also a
 // heartbeat (§5.3).
 type AppendEntries struct {
@@ -200,14 +197,13 @@ type TimeoutNow struct {
 	Term Term
 }
 
+// InstallSnapshot offers the leader's snapshot at LastIncludedIndex (§7). The driver
+// transfers the snapshot bytes, then delivers this message unchanged to the follower.
 type InstallSnapshot struct {
 	Term              Term
 	LeaderID          NodeID
 	LastIncludedIndex Index
 	LastIncludedTerm  Term
-	Offset            uint64
-	Data              []byte
-	Done              bool
 }
 
 type InstallSnapshotResponse struct {

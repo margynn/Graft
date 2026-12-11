@@ -79,7 +79,7 @@ func TestProposeIndexesIncrease(t *testing.T) {
 func TestProposeFollowerRejectsWithLeaderHint(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	n.lead = 2
 	last := n.persistent.log.lastIndex()
 	got := n.step(&Propose{Data: []byte("x")})
@@ -96,7 +96,7 @@ func TestProposeFollowerRejectsWithLeaderHint(t *testing.T) {
 func TestProposeUnknownLeader(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	got := n.step(&Propose{Data: []byte("x")})
 
 	want := []Output{&ProposalResult{Leader: None}}
@@ -108,7 +108,7 @@ func TestProposeUnknownLeader(t *testing.T) {
 func TestProposeSingleNodeCommitsImmediately(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, nil, 0)
+	n := newNodeState(1, nil, options{})
 	n.persistent.currentTerm = 1
 	n.becomeCandidate()
 	n.becomeLeader()
@@ -125,7 +125,7 @@ func TestProposeSingleNodeCommitsImmediately(t *testing.T) {
 func TestProposeSingleNodeEmitsCommitLast(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, nil, 0)
+	n := newNodeState(1, nil, options{})
 	n.persistent.currentTerm = 1
 	n.becomeCandidate()
 	n.becomeLeader()

@@ -19,9 +19,17 @@ func (n *nodeState) sendAppendEntries(to NodeID, next Index) Output {
 	if next == 0 || next > n.persistent.log.lastIndex()+1 {
 		panic("graft: follower nextIndex out of bounds")
 	}
+	if next <= n.persistent.log.snapshotIndex { // entry next is compacted
+		return n.send(to, &InstallSnapshot{
+			Term:              n.persistent.currentTerm,
+			LeaderID:          n.id,
+			LastIncludedIndex: n.persistent.log.snapshotIndex,
+			LastIncludedTerm:  n.persistent.log.snapshotTerm,
+		})
+	}
 	prev := next - 1
 	message := AppendEntries{
-		Entries:      n.persistent.log.entriesFrom(next, MaxBytesPerMsg),
+		Entries:      n.persistent.log.entriesFrom(next, n.maxBytePerMsg),
 		Term:         n.persistent.currentTerm,
 		PrevLogIndex: prev,
 		PrevLogTerm:  n.persistent.log.termAt(prev),

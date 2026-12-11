@@ -33,9 +33,10 @@ type Node struct {
 type Option func(*options)
 
 type options struct {
-	persist Persist
-	seed    uint64
-	commit  Index
+	persist       Persist
+	seed          uint64
+	commit        Index
+	maxBytePerMsg uint64
 }
 
 // WithSeed makes the randomized election timeouts deterministic. Default: 0.
@@ -59,6 +60,13 @@ func WithAppliedIndex(index Index) Option {
 	return func(o *options) { o.commit = index }
 }
 
+// Limit the size of messages over the wire.
+func WithMaxBytePerMsg(size uint64) Option {
+	return func(o *options) { o.maxBytePerMsg = size }
+}
+
+// const MaxBytesPerMsg = 32 << 10 // 32 Kib
+
 // NewNode returns a follower. peers lists the other cluster members (id excluded).
 // Without options, it starts at term 0 with an empty log.
 func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
@@ -72,19 +80,7 @@ func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
 	if err := o.validateRestore(); err != nil {
 		return nil, err
 	}
-	s := newNodeState(id, peers, o.seed)
-	s.volatile.commitIndex = o.commit
-	s.persistent = persistentState{
-		log: raftLog{
-			snapshotIndex: 0,
-			snapshotTerm:  0,
-			entries:       o.persist.Entries,
-			written:       0,
-		},
-		currentTerm: o.persist.Term,
-		votedFor:    o.persist.VotedFor,
-	}
-	return &Node{s: s}, nil
+	return &Node{s: newNodeState(id, peers, o)}, nil
 }
 
 // validateMembers checks id is not None and peers holds distinct ids, none None or id.
@@ -154,15 +150,16 @@ func (n *Node) Status() Status {
 
 // nodeState is the state of a single Raft node (Figure 2).
 type nodeState struct {
+	id              NodeID
+	lead            NodeID
 	rng             *rand.Rand
 	role            role
 	peers           peers
 	persistent      persistentState
 	volatile        volatileState
-	id              NodeID
-	lead            NodeID
 	elapsed         int // ticks since last election timer reset
 	electionTimeout int // randomized at each reset (§5.2)
+	maxBytePerMsg   uint64
 }
 
 // persistentState is updated on stable storage before responding to RPCs (Figure 2).
@@ -179,27 +176,32 @@ type volatileState struct {
 }
 
 // newNodeState returns a follower at term 0. seed makes timeouts deterministic.
-func newNodeState(id NodeID, peers []NodeID, seed uint64) *nodeState {
+func newNodeState(id NodeID, peers []NodeID, opts options) *nodeState {
+	var maxBytePerMsg uint64 = 32 << 10 // 32 Kib
+	if opts.maxBytePerMsg == 0 {
+		opts.maxBytePerMsg = maxBytePerMsg
+	}
 	n := &nodeState{
 		id:    id,
 		peers: newPeers(peers),
 		role:  &follower{},
 		// Timing jitter, not security.
-		rng: rand.New(rand.NewPCG(seed, uint64(id))), //nolint:gosec // see above
+		rng: rand.New(rand.NewPCG(opts.seed, uint64(id))), //nolint:gosec // see above
 		persistent: persistentState{
 			log: raftLog{
 				snapshotIndex: 0,
 				snapshotTerm:  0,
-				entries:       nil,
+				entries:       opts.persist.Entries,
 				written:       0,
 			},
-			currentTerm: 0,
-			votedFor:    None,
+			currentTerm: opts.persist.Term,
+			votedFor:    opts.persist.VotedFor,
 		},
-		volatile:        volatileState{commitIndex: 0},
+		volatile:        volatileState{commitIndex: opts.commit},
 		lead:            None,
 		elapsed:         0,
 		electionTimeout: 0,
+		maxBytePerMsg:   opts.maxBytePerMsg,
 	}
 	n.resetTimer()
 	return n
