@@ -17,6 +17,14 @@ func TestSegmentRoundTrip(t *testing.T) {
 	}{
 		"zero":       {p: graft.Persist{}},
 		"state only": {p: graft.Persist{Term: 3, VotedFor: 2}},
+		"snapshot": {
+			p: graft.Persist{
+				Term:          4,
+				SnapshotIndex: 10,
+				SnapshotTerm:  3,
+				Entries:       []graft.Entry{{Index: 11, Term: 4, Content: graft.EntryNoop{}}},
+			},
+		},
 		"entries": {
 			p: graft.Persist{
 				Term:     2,
@@ -80,15 +88,15 @@ func TestDecodeSegmentInvalid(t *testing.T) {
 		"checksum only":         {b: appendIntegrityChecksum(nil)},
 		"truncated":             {b: valid[:len(valid)-1]},
 		"corrupted byte":        {b: flipped},
-		"unknown version":       {b: appendIntegrityChecksum([]byte{segmentV1 + 1, 0, 0, 0})},
-		"truncated varint":      {b: appendIntegrityChecksum([]byte{segmentV1, 0x80})},
-		"missing fields":        {b: appendIntegrityChecksum([]byte{segmentV1, 1})},
-		"count beyond buffer":   {b: appendIntegrityChecksum(uvarints(segmentV1, 0, 0, 1<<40))},
+		"truncated varint":      {b: appendIntegrityChecksum([]byte{0x80})},
+		"missing fields":        {b: appendIntegrityChecksum([]byte{1})},
+		"count beyond buffer":   {b: appendIntegrityChecksum(uvarints(0, 0, 0, 0, 1<<40))},
 		"data beyond buffer": {
-			b: appendIntegrityChecksum(uvarints(segmentV1, 0, 0, 1, 1, 1, 100)),
+			// term, vote, snapshot, count, then index, term, type=Propose, len 100
+			b: appendIntegrityChecksum(uvarints(0, 0, 0, 0, 1, 1, 1, uint64(graft.EntryTypePropose), 100)),
 		},
 		"trailing bytes": {
-			b: appendIntegrityChecksum(append(uvarints(segmentV1, 0, 0, 0), 0)),
+			b: appendIntegrityChecksum(append(uvarints(0, 0, 0, 0, 0), 0)),
 		},
 	}
 	for name, tt := range tests {
@@ -208,9 +216,9 @@ func TestBuildDoesNotAliasSegments(t *testing.T) {
 	}
 }
 
-// uvarints encodes a version byte followed by vs as uvarints, without checksum.
-func uvarints(version byte, vs ...uint64) []byte {
-	b := []byte{version}
+// uvarints encodes vs as uvarints, without checksum.
+func uvarints(vs ...uint64) []byte {
+	var b []byte
 	for _, v := range vs {
 		b = binary.AppendUvarint(b, v)
 	}
@@ -219,7 +227,9 @@ func uvarints(version byte, vs ...uint64) []byte {
 
 // equalPersist compares a and b, treating nil and empty slices as equal.
 func equalPersist(a, b graft.Persist) bool {
-	if a.Term != b.Term || a.VotedFor != b.VotedFor || len(a.Entries) != len(b.Entries) {
+	if a.Term != b.Term || a.VotedFor != b.VotedFor ||
+		a.SnapshotIndex != b.SnapshotIndex || a.SnapshotTerm != b.SnapshotTerm ||
+		len(a.Entries) != len(b.Entries) {
 		return false
 	}
 	for i := range a.Entries {

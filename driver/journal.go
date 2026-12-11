@@ -148,29 +148,19 @@ func build(segs []graft.Persist) (graft.Persist, error) {
 	return state, nil
 }
 
-const segmentV1 = 1
-
 func EncodeSegment(p graft.Persist) []byte {
 	// Wire format:
 	//
-	//   segment = version:u8
-	//          | term:uvarint
-	//          | votedFor:uvarint
-	//			| snapshotIndex:uvarint
-	//			| snapshotTerm:uvarint
-	//          | count:uvarint
-	//          | entry[count]
-	//          | crc32c:u32le
-	//
-	//   entry   = index:uvarint
-	//           | term:uvarint
-	//           | len:uvarint
-	//           | data:[len]
+	//   segment = term:uvarint
+	//           | votedFor:uvarint
+	//           | snapshotIndex:uvarint
+	//           | snapshotTerm:uvarint
+	//           | entries (see encodeEntries)
+	//           | crc32c:u32le
 	//
 	// CRC32C covers all preceding bytes.
 
 	b := []byte{}
-	b = binary.AppendUvarint(b, segmentV1)
 	b = binary.AppendUvarint(b, uint64(p.Term))
 	b = binary.AppendUvarint(b, uint64(p.VotedFor))
 	b = binary.AppendUvarint(b, uint64(p.SnapshotIndex))
@@ -185,27 +175,15 @@ func DecodeSegment(b []byte) (_ graft.Persist, err error) {
 			err = fmt.Errorf("decode segment: %v", r)
 		}
 	}()
-
-	b, ok := verifyIntegrityChecksum(b)
-	if !ok {
-		return graft.Persist{}, errors.New("failed checksum")
-	}
-
-	version := uvarint(&b)
-	if version != segmentV1 {
-		return graft.Persist{}, errors.New("version mismatch")
-	}
-
+	b = verifyIntegrityChecksum(b)
 	term := uvarint(&b)
 	votedFor := uvarint(&b)
 	snapshotIndex := uvarint(&b)
 	snapshotTerm := uvarint(&b)
 	entries := decodeEntries(&b)
-
 	if len(b) != 0 {
 		return graft.Persist{}, errors.New("trailing bytes")
 	}
-
 	return graft.Persist{
 		Term:          graft.Term(term),
 		VotedFor:      graft.NodeID(votedFor),

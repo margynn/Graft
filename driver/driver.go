@@ -40,6 +40,7 @@ func New(
 	storage Storage,
 	transport Transport,
 	machine StateMachine,
+	snapshotter Snapshotter,
 	opts ...Option,
 ) (*D, error) {
 	o := defaults()
@@ -101,9 +102,14 @@ func New(
 		nextID:   0,
 		inflight: make(map[uint64]proposal),
 		pending:  make(map[graft.Index]waiter),
-		sender:   sender{transport: transport, timeout: o.sendTimeout, log: d.log},
-		sending:  make(map[graft.NodeID]chan struct{}),
-		spawn:    d.spawn,
+		sender: sender{
+			transport:   transport,
+			snapshotter: snapshotter,
+			timeout:     o.sendTimeout,
+			log:         d.log,
+		},
+		sending: make(map[graft.NodeID]chan struct{}),
+		spawn:   d.spawn,
 	}
 	a := &applier{
 		machine: machine,
