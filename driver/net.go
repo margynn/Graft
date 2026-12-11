@@ -8,38 +8,54 @@ import (
 	"github.com/margynn/graft"
 )
 
-// send drains one peer's mailbox into the transport, each Send bounded by timeout.
-func send(
-	ctx context.Context,
-	t Transport,
-	to graft.NodeID,
-	mailbox <-chan graft.Envelope,
-	timeout time.Duration,
-	log *slog.Logger,
-) error {
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
+// sender holds what a Send needs; stateless, shared by every peer.
+type sender struct {
+	transport Transport
+	timeout   time.Duration
+	log       *slog.Logger
+}
 
-		case env := <-mailbox:
-			sctx, cancel := context.WithTimeout(ctx, timeout)
-			if err := t.Send(sctx, to, EncodeEnvelope(env)); err != nil {
-				log.Debug("send failed", slog.Uint64("to", uint64(to)), slog.Any("err", err))
-			}
-			cancel()
-
-			// var err error
-			// if _, ok := env.Message.(*graft.InstallSnapshot); ok {
-			// 	err = sendSnapshot(ctx, t, snap, to, env, timeout) // N chunks
-			// } else {
-			// 	sctx, cancel := context.WithTimeout(ctx, timeout)
-			// 	err = t.Send(sctx, to, EncodeEnvelope(env))
-			// 	cancel()
-			// }
-		}
+// deliver sends env, bounded by timeout. A failure is dropped: Raft resends.
+func (s sender) deliver(ctx context.Context, env graft.Envelope) {
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	if err := s.transport.Send(ctx, env.To, EncodeEnvelope(env)); err != nil {
+		s.log.Debug("send failed", slog.Uint64("to", uint64(env.To)), slog.Any("err", err))
 	}
 }
+
+// // send drains one peer's mailbox into the transport, each Send bounded by timeout.
+// func send(
+// 	ctx context.Context,
+// 	t Transport,
+// 	to graft.NodeID,
+// 	mailbox <-chan graft.Envelope,
+// 	timeout time.Duration,
+// 	log *slog.Logger,
+// ) error {
+// 	for {
+// 		select {
+// 		case <-ctx.Done():
+// 			return nil
+
+// 		case env := <-mailbox:
+// 			sctx, cancel := context.WithTimeout(ctx, timeout)
+// 			if err := t.Send(sctx, to, EncodeEnvelope(env)); err != nil {
+// 				log.Debug("send failed", slog.Uint64("to", uint64(to)), slog.Any("err", err))
+// 			}
+// 			cancel()
+
+// 			// var err error
+// 			// if _, ok := env.Message.(*graft.InstallSnapshot); ok {
+// 			// 	err = sendSnapshot(ctx, t, snap, to, env, timeout) // N chunks
+// 			// } else {
+// 			// 	sctx, cancel := context.WithTimeout(ctx, timeout)
+// 			// 	err = t.Send(sctx, to, EncodeEnvelope(env))
+// 			// 	cancel()
+// 			// }
+// 		}
+// 	}
+// }
 
 // // sendSnapshot streams the state machine to to as chunks; env is carried unchanged.
 // func sendSnapshot(ctx context.Context, t Transport, snap Snapshotter, to graft.NodeID,

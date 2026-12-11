@@ -25,8 +25,9 @@ type loop struct {
 	inflight map[uint64]proposal    // waiting for ProposalResult, by ID
 	pending  map[graft.Index]waiter // accepted, waiting for Commit, by index
 
-	mailboxes map[graft.NodeID]chan<- graft.Envelope    // created on first send
-	newSender func(graft.NodeID, <-chan graft.Envelope) // drains a new mailbox
+	sender  sender
+	sending map[graft.NodeID]chan struct{}    // per-peer semaphore, created on first send
+	spawn   func(func(context.Context) error) // the driver's: tracked by its WaitGroup
 }
 
 type waiter struct {
@@ -155,17 +156,22 @@ func mergePersist(acc *graft.Persist, p graft.Persist) {
 	acc.Entries = slices.Concat(acc.Entries[:keep], p.Entries)
 }
 
-// send queues env for its peer without blocking: a full mailbox drops it (Raft resends).
+// onSend delivers env in the background, at most maxInflight Sends per peer: a slow
+// peer drops its own envelopes, never blocks the loop or other peers.
 func (l *loop) onSend(env graft.Envelope) {
-	mailbox, ok := l.mailboxes[env.To]
+	sem, ok := l.sending[env.To]
 	if !ok {
-		ch := make(chan graft.Envelope, mailboxSize)
-		l.newSender(env.To, ch)
-		l.mailboxes[env.To], mailbox = ch, ch
+		sem = make(chan struct{}, maxInflight)
+		l.sending[env.To] = sem
 	}
 	select {
-	case mailbox <- env:
-	default: // not blocking - drop if mailbox is full
+	case sem <- struct{}{}:
+		l.spawn(func(ctx context.Context) error {
+			defer func() { <-sem }()
+			l.sender.deliver(ctx, env)
+			return nil
+		})
+	default: // peer saturated: drop, Raft resends
 	}
 }
 

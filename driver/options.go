@@ -8,7 +8,7 @@ import (
 // Buffer sizes: internal tuning, not exposed.
 const (
 	inboxSize   = 512 // inbound envelopes waiting for the loop
-	mailboxSize = 16  // outbound envelopes per peer
+	maxInflight = 16  // concurrent Sends per peer
 	applySize   = 64  // committed batches waiting for the applier
 )
 

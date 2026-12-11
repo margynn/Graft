@@ -91,22 +91,19 @@ func New(
 	}
 
 	l := &loop{
-		node:      node,
-		journal:   journal,
-		status:    status,
-		tick:      o.tickInterval,
-		reqc:      reqc,
-		proposec:  proposec,
-		applyc:    applyc,
-		nextID:    0,
-		inflight:  make(map[uint64]proposal),
-		pending:   make(map[graft.Index]waiter),
-		mailboxes: make(map[graft.NodeID]chan<- graft.Envelope),
-		newSender: func(to graft.NodeID, mailbox <-chan graft.Envelope) {
-			d.spawn(func(ctx context.Context) error {
-				return send(ctx, transport, to, mailbox, o.sendTimeout, d.log)
-			})
-		},
+		node:     node,
+		journal:  journal,
+		status:   status,
+		tick:     o.tickInterval,
+		reqc:     reqc,
+		proposec: proposec,
+		applyc:   applyc,
+		nextID:   0,
+		inflight: make(map[uint64]proposal),
+		pending:  make(map[graft.Index]waiter),
+		sender:   sender{transport: transport, timeout: o.sendTimeout, log: d.log},
+		sending:  make(map[graft.NodeID]chan struct{}),
+		spawn:    d.spawn,
 	}
 	a := &applier{
 		machine: machine,
