@@ -101,8 +101,9 @@ func validateMembers(id NodeID, peers []NodeID) error {
 // validateRestore checks the restored log is contiguous from 1, with terms non-decreasing
 // and not above the hard state, and the commit index within it.
 func (o *options) validateRestore() error {
+	first := o.persist.SnapshotIndex + 1
 	for i, e := range o.persist.Entries {
-		if e.Index != Index(i+1) ||
+		if e.Index != first+Index(i+1) ||
 			(i > 0 && e.Term < o.persist.Entries[i-1].Term) ||
 			e.Term > o.persist.Term {
 			return fmt.Errorf(
@@ -114,7 +115,7 @@ func (o *options) validateRestore() error {
 			)
 		}
 	}
-	if last := Index(len(o.persist.Entries)); o.commit > last {
+	if last := o.persist.SnapshotIndex + Index(len(o.persist.Entries)); o.commit > last {
 		return fmt.Errorf("%w: commit %d beyond last entry %d", ErrInvalidEntries, o.commit, last)
 	}
 	return nil
@@ -189,15 +190,15 @@ func newNodeState(id NodeID, peers []NodeID, opts options) *nodeState {
 		rng: rand.New(rand.NewPCG(opts.seed, uint64(id))), //nolint:gosec // see above
 		persistent: persistentState{
 			log: raftLog{
-				snapshotIndex: 0,
-				snapshotTerm:  0,
+				snapshotIndex: opts.persist.SnapshotIndex,
+				snapshotTerm:  opts.persist.SnapshotTerm,
 				entries:       opts.persist.Entries,
 				written:       0,
 			},
 			currentTerm: opts.persist.Term,
 			votedFor:    opts.persist.VotedFor,
 		},
-		volatile:        volatileState{commitIndex: opts.commit},
+		volatile:        volatileState{commitIndex: max(opts.commit, opts.persist.SnapshotIndex)},
 		lead:            None,
 		elapsed:         0,
 		electionTimeout: 0,

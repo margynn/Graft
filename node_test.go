@@ -207,3 +207,53 @@ func TestNewNodeCommitIndex(t *testing.T) {
 		})
 	}
 }
+
+func TestNewNodeRestoreSnapshot(t *testing.T) {
+	t.Parallel()
+
+	tail := []Entry{
+		{Index: 6, Term: 2, Content: EntryNoop{}},
+		{Index: 7, Term: 3, Content: EntryNoop{}},
+	}
+	tests := []struct {
+		name       string
+		entries    []Entry
+		applied    Index
+		wantCommit Index
+		wantErr    bool
+	}{
+		{name: "tail", entries: tail, wantCommit: 5}, // snapshot is the commit floor
+		{name: "snapshot only", entries: nil, wantCommit: 5},
+		{name: "applied in tail", entries: tail, applied: 6, wantCommit: 6},
+		{name: "applied beyond tail", entries: tail, applied: 8, wantErr: true},
+		{name: "tail not after snapshot", entries: tail[1:], wantErr: true},
+		{name: "tail overlaps snapshot", entries: []Entry{{Index: 5, Term: 2, Content: EntryNoop{}}}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			n, err := NewNode(1, nil,
+				WithState(Persist{Term: 3, SnapshotIndex: 5, SnapshotTerm: 2, Entries: tt.entries}),
+				WithAppliedIndex(tt.applied),
+			)
+			if tt.wantErr {
+				if !errors.Is(err, ErrInvalidEntries) {
+					t.Fatalf("err=%v, want %v", err, ErrInvalidEntries)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			log := n.s.persistent.log
+			if log.snapshotIndex != 5 || log.termAt(5) != 2 ||
+				log.lastIndex() != 5+Index(len(tt.entries)) {
+				t.Fatalf("log: snapshot=%d/%d last=%d", log.snapshotIndex, log.snapshotTerm, log.lastIndex())
+			}
+			if got := n.s.volatile.commitIndex; got != tt.wantCommit {
+				t.Fatalf("commitIndex=%d, want %d", got, tt.wantCommit)
+			}
+		})
+	}
+}
