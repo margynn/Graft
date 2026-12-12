@@ -10,21 +10,19 @@ import (
 
 func chunk(data []byte, done bool) *Chunk {
 	return &Chunk{
-		Msg: env(
-			&graft.InstallSnapshot{
-				Term:              3,
-				LeaderID:          1,
-				LastIncludedIndex: 42,
-				LastIncludedTerm:  2,
-			},
-		),
+		Snapshot: graft.InstallSnapshot{
+			Term:              3,
+			LeaderID:          1,
+			LastIncludedIndex: 42,
+			LastIncludedTerm:  2,
+		},
 		Offset: 1 << 20,
 		Data:   data,
 		Done:   done,
 	}
 }
 
-// Invariant: decode(encode(f)) == f for chunks and acks, the envelope included.
+// Invariant: decode(encode(f)) == f for chunks and acks.
 func TestSnapshotRoundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -57,14 +55,13 @@ func TestDecodeSnapshotInvalid(t *testing.T) {
 
 	valid := EncodeFrame(chunk([]byte("abc"), true))
 	body := valid[:len(valid)-4]
-	notSnapshot := appendEnvelope([]byte{kindChunk}, env(&graft.TimeoutNow{Term: 1}))
 
 	tests := map[string][]byte{
-		"chunk truncated":      valid[:len(valid)-1],
-		"chunk missing fields": appendIntegrityChecksum(body[:len(body)-2]),
-		"chunk trailing bytes": appendIntegrityChecksum(append(bytes.Clone(body), 0)),
-		"chunk not a snapshot": appendIntegrityChecksum(append(notSnapshot, 0, 0, 0)),
-		"ack missing fields":   appendIntegrityChecksum(append([]byte{kindAck}, raw(1, 2)...)),
+		"chunk truncated":        valid[:len(valid)-1],
+		"chunk missing fields":   appendIntegrityChecksum(body[:len(body)-2]),
+		"chunk trailing bytes":   appendIntegrityChecksum(append(bytes.Clone(body), 0)),
+		"chunk missing metadata": appendIntegrityChecksum(append([]byte{kindChunk}, raw(1, 2, 3)...)),
+		"ack missing fields":     appendIntegrityChecksum(append([]byte{kindAck}, raw(1, 2)...)),
 		"ack trailing bytes": appendIntegrityChecksum(
 			append([]byte{kindAck}, raw(1, 2, 3, 4)...),
 		),
@@ -78,16 +75,4 @@ func TestDecodeSnapshotInvalid(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Encoding a chunk around another message is a programming error.
-func TestEncodeChunkWrongMessagePanics(t *testing.T) {
-	t.Parallel()
-
-	defer func() {
-		if recover() == nil {
-			t.Fatal("no panic")
-		}
-	}()
-	EncodeFrame(&Chunk{Msg: env(&graft.TimeoutNow{Term: 1})})
 }

@@ -2,32 +2,33 @@ package codec
 
 import (
 	"encoding/binary"
-	"fmt"
 
 	"github.com/margynn/graft"
 )
 
-// Chunk carries Data at Offset of the snapshot at Msg's LastIncludedIndex.
+// Chunk carries Data at Offset of Snapshot.
 type Chunk struct {
-	Msg    graft.Envelope // the core's *InstallSnapshot, untouched
-	Offset uint64
-	Data   []byte
-	Done   bool
+	Snapshot graft.InstallSnapshot
+	Offset   uint64
+	Data     []byte
+	Done     bool
 }
 
 // appendChunk appends c, without checksum.
 func appendChunk(b []byte, c *Chunk) []byte {
 	// Wire format:
 	//
-	//   chunk = envelope (InstallSnapshot, see appendEnvelope)
+	//   chunk = term:uvarint | leaderID:uvarint
+	//         | lastIncludedIndex:uvarint
+	// 		   | lastIncludedTerm:uvarint
 	//         | offset:uvarint
 	//         | len:uvarint
 	//         | data:[len]
 	//         | done:bool
-	if _, ok := c.Msg.Message.(*graft.InstallSnapshot); !ok {
-		panic(fmt.Sprintf("codec: snapshot chunk carries %T", c.Msg.Message))
-	}
-	b = appendEnvelope(b, c.Msg)
+	b = binary.AppendUvarint(b, uint64(c.Snapshot.Term))
+	b = binary.AppendUvarint(b, uint64(c.Snapshot.LeaderID))
+	b = binary.AppendUvarint(b, uint64(c.Snapshot.LastIncludedIndex))
+	b = binary.AppendUvarint(b, uint64(c.Snapshot.LastIncludedTerm))
 	b = binary.AppendUvarint(b, c.Offset)
 	b = appendBlob(b, c.Data)
 	return appendBool(b, c.Done)
@@ -36,14 +37,16 @@ func appendChunk(b []byte, c *Chunk) []byte {
 // decodeChunk decodes a chunk (see appendChunk) and advances b past it. It panics on
 // invalid input.
 func decodeChunk(b *[]byte) *Chunk {
-	env := decodeEnvelope(b)
-	if _, ok := env.Message.(*graft.InstallSnapshot); !ok {
-		panic(fmt.Sprintf("snapshot chunk carries %T", env.Message))
+	snapshot := graft.InstallSnapshot{
+		Term:              graft.Term(uvarint(b)),
+		LeaderID:          graft.NodeID(uvarint(b)),
+		LastIncludedIndex: graft.Index(uvarint(b)),
+		LastIncludedTerm:  graft.Term(uvarint(b)),
 	}
 	offset := uvarint(b)
 	data := blob(b)
 	done := boolean(b)
-	return &Chunk{Msg: env, Offset: offset, Data: data, Done: done}
+	return &Chunk{Snapshot: snapshot, Offset: offset, Data: data, Done: done}
 }
 
 // Ack tells the leader the follower holds every byte below Offset of the

@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"iter"
 	"log/slog"
@@ -22,8 +23,8 @@ type sender struct {
 // deliver sends env, bounded by timeout. A failure is dropped: Raft resends.
 func (s *sender) deliver(ctx context.Context, env graft.Envelope) {
 	var err error
-	if _, ok := env.Message.(*graft.InstallSnapshot); ok {
-		err = s.sendSnapshot(ctx, env) // N chunks
+	if m, ok := env.Message.(*graft.InstallSnapshot); ok {
+		err = s.sendSnapshot(ctx, env.To, *m) // N chunks
 	} else {
 		err = s.sendFrame(ctx, env.To, &codec.Envelope{Envelope: env})
 	}
@@ -38,11 +39,21 @@ func (s *sender) sendFrame(ctx context.Context, to graft.NodeID, frame codec.Fra
 	return s.transport.Send(ctx, to, codec.EncodeFrame(frame))
 }
 
-// sendSnapshot streams the state machine as chunks; env is carried unchanged.
-func (s *sender) sendSnapshot(ctx context.Context, env graft.Envelope) error {
-	_, r, err := s.snapshotter.Snapshot(ctx)
+// sendSnapshot streams the state machine as chunks with the supplied metadata.
+func (s *sender) sendSnapshot(
+	ctx context.Context,
+	to graft.NodeID,
+	snapshot graft.InstallSnapshot,
+) error {
+	index, r, err := s.snapshotter.Snapshot(ctx)
 	if err != nil {
 		return err
+	}
+	if index != snapshot.LastIncludedIndex {
+		return fmt.Errorf(
+			"snapshot index mismatch: got %d, want %d",
+			index, snapshot.LastIncludedIndex,
+		)
 	}
 	defer r.Close()
 	for c, err := range readChunks(r) {
@@ -50,12 +61,12 @@ func (s *sender) sendSnapshot(ctx context.Context, env graft.Envelope) error {
 			return err
 		}
 		frame := &codec.Chunk{
-			Msg:    env,
-			Offset: c.offset,
-			Data:   c.data,
-			Done:   c.done,
+			Snapshot: snapshot,
+			Offset:   c.offset,
+			Data:     c.data,
+			Done:     c.done,
 		}
-		if err := s.sendFrame(ctx, env.To, frame); err != nil {
+		if err := s.sendFrame(ctx, to, frame); err != nil {
 			return err
 		}
 	}
