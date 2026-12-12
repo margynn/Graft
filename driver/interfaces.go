@@ -47,7 +47,12 @@ type StateMachine interface {
 	LastApplied(ctx context.Context) (graft.Index, error)
 
 	// Apply applies command at index and persists index atomically with the state.
-	Apply(ctx context.Context, index graft.Index, command []byte) ([]byte, error)
+	Apply(index graft.Index, command []byte) ([]byte, error)
+}
+
+type Snapshot struct {
+	Index  graft.Index
+	Reader io.ReadCloser
 }
 
 // Snapshotter captures and restores the same state managed by StateMachine.
@@ -56,11 +61,15 @@ type Snapshotter interface {
 	// Apply may run concurrently, both during this call and while reading the result.
 	// The bytes must describe exactly the state at the returned index, unaffected by
 	// those Apply calls. The caller closes the reader when done.
-	Snapshot(ctx context.Context) (graft.Index, io.ReadCloser, error)
+	Snapshot(ctx context.Context) (*Snapshot, error)
 
 	// Restore replaces the state with the snapshot in reader. It must persist the
 	// state and index atomically: after success, LastApplied returns index; after a
 	// crash, recovery must never expose a partial restore.
 	// The caller pauses Apply and Snapshot until Restore returns, and closes reader.
-	Restore(ctx context.Context, index graft.Index, reader io.Reader) error
+	Restore(ctx context.Context, snapshot *Snapshot) error
+
+	// Prune releases snapshots with an index strictly less than before.
+	// Readers already open must remain usable until closed.
+	Prune(ctx context.Context, before graft.Index) error
 }

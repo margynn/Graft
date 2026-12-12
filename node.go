@@ -135,6 +135,7 @@ type Status struct {
 	Term      Term
 	Commit    Index
 	LastIndex Index
+	LogBytes  uint64
 }
 
 // Status returns a snapshot of the node's state.
@@ -146,6 +147,7 @@ func (n *Node) Status() Status {
 		Term:      n.s.persistent.currentTerm,
 		Commit:    n.s.volatile.commitIndex,
 		LastIndex: n.s.persistent.log.lastIndex(),
+		LogBytes:  n.s.persistent.log.size(),
 	}
 }
 

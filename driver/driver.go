@@ -100,6 +100,12 @@ func New(
 		reqc:     reqc,
 		proposec: proposec,
 		applyc:   applyc,
+		compaction: compaction{
+			threshold: o.compactionThresholdBytes,
+			running:   false,
+			ready:     make(chan *Snapshot),
+			current:   nil,
+		},
 		nextID:   0,
 		inflight: make(map[uint64]proposal),
 		pending:  make(map[graft.Index]waiter),
@@ -180,8 +186,10 @@ func (d *D) Deliver(ctx context.Context, payload []byte) error {
 	switch f := f.(type) {
 	case *codec.Envelope:
 		return d.submit(ctx, "deliver", &graft.Receive{Envelope: f.Envelope})
-	case *codec.Chunk, *codec.Ack:
-		return nil // TODO: route to the snapshot receiver / sender
+	case *codec.Chunk:
+		return nil
+	case *codec.Ack:
+		return nil
 	}
 	return nil
 }

@@ -16,9 +16,10 @@ const (
 type Option func(*options)
 
 type options struct {
-	tickInterval time.Duration
-	sendTimeout  time.Duration
-	logger       *slog.Logger
+	tickInterval             time.Duration
+	sendTimeout              time.Duration
+	compactionThresholdBytes uint64
+	logger                   *slog.Logger
 }
 
 func defaults() options {
@@ -42,4 +43,8 @@ func WithLogger(l *slog.Logger) Option {
 // WithSendTimeout bounds each Transport.Send.
 func WithSendTimeout(timeout time.Duration) Option {
 	return func(o *options) { o.sendTimeout = timeout }
+}
+
+func WithCompactionThresholdBytes(n uint64) Option {
+	return func(o *options) { o.compactionThresholdBytes = n }
 }

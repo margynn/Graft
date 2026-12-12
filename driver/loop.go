@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -17,9 +18,10 @@ type loop struct {
 	status  *atomic.Pointer[graft.Status] // read by D.Status
 	tick    time.Duration
 
-	reqc     <-chan graft.Input
-	proposec <-chan proposal
-	applyc   chan<- commitBatch
+	reqc       <-chan graft.Input
+	proposec   <-chan proposal
+	applyc     chan<- commitBatch
+	compaction compaction
 
 	nextID   uint64
 	inflight map[uint64]proposal    // waiting for ProposalResult, by ID
@@ -28,6 +30,13 @@ type loop struct {
 	sender  sender
 	sending map[graft.NodeID]chan struct{}    // per-peer semaphore, created on first send
 	spawn   func(func(context.Context) error) // the driver's: tracked by its WaitGroup
+}
+
+type compaction struct {
+	threshold uint64
+	running   bool
+	ready     chan *Snapshot
+	current   *Snapshot
 }
 
 type waiter struct {
@@ -52,6 +61,9 @@ func (l *loop) run(ctx context.Context) error {
 			in = req
 		case p := <-l.proposec:
 			in = l.propose(p)
+		case snap := <-l.compaction.ready:
+			l.compaction.current = snap
+			in = &graft.Compact{Index: snap.Index}
 		case <-ctx.Done():
 			return nil
 		}
@@ -74,6 +86,10 @@ func (l *loop) run(ctx context.Context) error {
 
 		if err := l.step(ctx, batch); err != nil {
 			return err
+		}
+
+		if _, ok := in.(*graft.Compact); ok {
+			l.compaction.running = false
 		}
 	}
 }
@@ -109,10 +125,14 @@ func (l *loop) step(ctx context.Context, inputs []graft.Input) error {
 		}
 	}
 
-	// persist once
+	// persist once & trigger compaction
 	if persisted {
 		if err := l.journal.write(ctx, persist); err != nil {
 			return err
+		}
+		if !l.compaction.running && l.node.Status().LogBytes > l.compaction.threshold {
+			l.compaction.running = true
+			l.spawn(l.snapshot) // trigger snapshot asynchronously
 		}
 	}
 
@@ -221,5 +241,19 @@ func (l *loop) onProposalResult(p *graft.ProposalResult) {
 	l.pending[p.Index] = waiter{
 		term:   p.Term,
 		result: prop.result,
+	}
+}
+
+func (l *loop) snapshot(ctx context.Context) error {
+	snapshot, err := l.sender.snapshotter.Snapshot(ctx)
+	if err != nil {
+		return fmt.Errorf("snapshot: %w", err)
+	}
+	select {
+	case l.compaction.ready <- snapshot:
+		return nil
+	case <-ctx.Done():
+		snapshot.Reader.Close()
+		return nil
 	}
 }

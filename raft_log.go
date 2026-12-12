@@ -1,6 +1,9 @@
 package graft
 
-import "slices"
+import (
+	"slices"
+	"unsafe"
+)
 
 // raftLog stores contiguous entries after a snapshot covering [1, snapshotIndex].
 // snapshotIndex is a virtual entry with term snapshotTerm. Its zero value is an empty
@@ -188,4 +191,15 @@ func (l *raftLog) takeWritten() []Entry {
 	entries := slices.Clone(l.fromIndex(l.written))
 	l.written = 0
 	return entries
+}
+
+func (l *raftLog) size() uint64 {
+	size := uint64(len(l.entries)) * uint64(unsafe.Sizeof(Entry{}))
+	for i := range l.entries {
+		switch data := l.entries[i].Content.(type) {
+		case EntryPropose:
+			size += uint64(len(data.Data))
+		}
+	}
+	return size
 }
