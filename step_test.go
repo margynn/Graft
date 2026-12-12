@@ -16,10 +16,17 @@ func recv(from NodeID, m Message) *Receive {
 }
 
 func leaderAt(term Term) *nodeState {
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	n.persistent.currentTerm = term - 1
 	n.becomeCandidate()
 	n.becomeLeader()
+	// Settle the no-op as a real Step would, then as if peers replicated it.
+	n.persistent.log.takeWritten()
+	l := n.role.(*leader)
+	for _, p := range n.peers.all() {
+		l.acknowledge(p, n.persistent.log.lastIndex())
+	}
+	n.advanceCommit()
 	return n
 }
 
@@ -27,7 +34,7 @@ func TestStepPersistsOnceFirst(t *testing.T) {
 	t.Parallel()
 
 	// Higher term (step-down) and vote grant in the same Step: one PersistState, first.
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	got := n.step(recv(2, &RequestVote{
 		Term: 5,
 	}))
@@ -65,7 +72,11 @@ func TestStepLeaderTickSendsHeartbeats(t *testing.T) {
 	got := n.step(&Tick{})
 
 	hb := &AppendEntries{
-		Term: 2,
+		Term:         2,
+		PrevLogIndex: 1, // the settled no-op
+		PrevLogTerm:  2,
+		LeaderCommit: 1,
+		Entries:      []Entry{},
 	}
 	want := []Output{n.send(2, hb), n.send(3, hb)}
 	if !reflect.DeepEqual(got, want) {
@@ -88,7 +99,7 @@ func TestStepHeartbeatRecordsLeader(t *testing.T) {
 	t.Parallel()
 
 	// Candidate hears a leader of the same term: follows it, keeps its vote.
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	n.becomeCandidate()
 	n.step(recv(2, &AppendEntries{
 		Term: 1,

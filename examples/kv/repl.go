@@ -1,1 +1,298 @@
 package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/margynn/graft"
+)
+
+// handler runs one command; args are the words after its name.
+type handler func(ctx context.Context, args []string) error
+
+// errExit stops Run.
+var errExit = errors.New("exit")
+
+type repl struct {
+	c    *cluster
+	out  io.Writer
+	cmds map[string]handler // "<group> <verb>" or "<verb>"
+}
+
+func newREPL(c *cluster, out io.Writer) *repl {
+	r := &repl{c: c, out: out, cmds: nil}
+	r.cmds = map[string]handler{
+		"kv put":           r.kvPut,
+		"kv delete":        r.kvDelete,
+		"kv get":           r.kvGet,
+		"kv list":          r.kvList,
+		"node kill":        r.onNode(r.c.Kill),
+		"node restart":     r.onNode(r.c.Restart),
+		"node status":      r.onNode(r.printStatus),
+		"node data":        r.onNode(r.printData),
+		"node log":         r.nodeLog,
+		"cluster status":   r.forAll(r.printStatus),
+		"cluster leader":   r.clusterLeader,
+		"cluster diff":     r.clusterDiff,
+		"cluster transfer": r.clusterTransfer,
+		"help":             r.help,
+		"exit":             exit,
+		"quit":             exit,
+	}
+	return r
+}
+
+// Run reads one command per line until EOF or exit.
+func (r *repl) Run(in io.Reader) {
+	s := bufio.NewScanner(in)
+	for fmt.Fprint(r.out, "> "); s.Scan(); fmt.Fprint(r.out, "> ") {
+		err := r.exec(strings.Fields(s.Text()))
+		if errors.Is(err, errExit) {
+			return
+		}
+		if err != nil {
+			fmt.Fprintln(r.out, "error:", err)
+		}
+	}
+	if err := s.Err(); err != nil {
+		fmt.Fprintln(r.out, "read:", err)
+	}
+}
+
+// exec matches a two-word command first, then a one-word one.
+func (r *repl) exec(words []string) error {
+	if len(words) == 0 {
+		return nil
+	}
+	name, args := words[0], words[1:]
+	if len(words) > 1 && r.cmds[words[0]+" "+words[1]] != nil {
+		name, args = words[0]+" "+words[1], words[2:]
+	}
+	h, ok := r.cmds[name]
+	if !ok {
+		return fmt.Errorf("unknown command %q (try help)", name)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return h(ctx, args)
+}
+
+// --- combinators ---
+
+// onNode adapts fn to "<cmd> <id>".
+func (r *repl) onNode(fn func(graft.NodeID) error) handler {
+	return func(_ context.Context, args []string) error {
+		if len(args) != 1 {
+			return errors.New("usage: <cmd> <id>")
+		}
+		id, err := parseID(args[0])
+		if err != nil {
+			return err
+		}
+		return fn(id)
+	}
+}
+
+// forAll runs fn on every node.
+func (r *repl) forAll(fn func(graft.NodeID) error) handler {
+	return func(context.Context, []string) error {
+		var errs []error
+		for _, id := range r.c.peers {
+			errs = append(errs, fn(id))
+		}
+		return errors.Join(errs...)
+	}
+}
+
+func parseID(s string) (graft.NodeID, error) {
+	id, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid node id %q: %w", s, err)
+	}
+	return graft.NodeID(id), nil
+}
+
+// nodeOr parses args[i] as a node id, defaulting to the leader.
+func (r *repl) nodeOr(args []string, i int) (graft.NodeID, error) {
+	if i < len(args) {
+		return parseID(args[i])
+	}
+	if id := r.c.Leader(); id != graft.None {
+		return id, nil
+	}
+	return 0, errors.New("no leader: pass a node id")
+}
+
+// propose runs cmd on the leader and prints the previous value. cmd gets a fresh ID;
+// Execute's retries resend the same bytes, so the state machine dedups them.
+func (r *repl) propose(ctx context.Context, cmd command) error {
+	cmd.ID = rand.Text()
+	old, err := r.c.Execute(ctx, cmd.encode())
+	if err == nil {
+		fmt.Fprintf(r.out, "old=%q\n", old)
+	}
+	return err
+}
+
+// --- kv ---
+
+// kvPut: kv put <key> <value>.
+func (r *repl) kvPut(ctx context.Context, args []string) error {
+	if len(args) != 2 {
+		return errors.New("usage: kv put <key> <value>")
+	}
+	return r.propose(ctx, command{Op: "put", Key: args[0], Value: []byte(args[1])})
+}
+
+// kvDelete: kv delete <key>.
+func (r *repl) kvDelete(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: kv delete <key>")
+	}
+	return r.propose(ctx, command{Op: "delete", Key: args[0]})
+}
+
+// kvGet: kv get <key> [node].
+func (r *repl) kvGet(_ context.Context, args []string) error {
+	if len(args) < 1 || len(args) > 2 {
+		return errors.New("usage: kv get <key> [node]")
+	}
+	id, err := r.nodeOr(args, 1)
+	if err != nil {
+		return err
+	}
+	s, err := r.c.Data(id)
+	if err != nil {
+		return err
+	}
+	v, ok := s.Data[args[0]]
+	if !ok {
+		return fmt.Errorf("key %q not found on node %d", args[0], id)
+	}
+	fmt.Fprintf(r.out, "%q\n", v)
+	return nil
+}
+
+// kvList: kv list [node].
+func (r *repl) kvList(_ context.Context, args []string) error {
+	if len(args) > 1 {
+		return errors.New("usage: kv list [node]")
+	}
+	id, err := r.nodeOr(args, 0)
+	if err != nil {
+		return err
+	}
+	return r.printData(id)
+}
+
+// --- node ---
+
+func (r *repl) printStatus(id graft.NodeID) error {
+	if s, up := r.c.Status(id); up {
+		fmt.Fprintf(r.out, "%+v\n", s)
+	} else {
+		fmt.Fprintf(r.out, "{ID:%d down}\n", id)
+	}
+	return nil
+}
+
+func (r *repl) printData(id graft.NodeID) error {
+	s, err := r.c.Data(id)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(r.out, "node %d index=%d\n", id, s.Index)
+	for _, k := range slices.Sorted(maps.Keys(s.Data)) {
+		fmt.Fprintf(r.out, "  %s=%q\n", k, s.Data[k])
+	}
+	return nil
+}
+
+// nodeLog: node log <id>.
+func (r *repl) nodeLog(ctx context.Context, args []string) error {
+	return r.onNode(func(id graft.NodeID) error {
+		segs, err := r.c.Segments(ctx, id)
+		for i, seg := range segs {
+			fmt.Fprintf(r.out, "#%d term=%d voted=%d", i, seg.Term, seg.VotedFor)
+			for _, e := range seg.Entries {
+				fmt.Fprintf(r.out, " [%s]", entryString(e))
+			}
+			fmt.Fprintln(r.out)
+		}
+		return err
+	})(ctx, args)
+}
+
+// entryString shows a proposed command decoded; the core only knows its size.
+func entryString(e graft.Entry) string {
+	var cmd command
+	if p, ok := e.Content.(graft.EntryPropose); ok && json.Unmarshal(p.Data, &cmd) == nil {
+		return fmt.Sprintf("%d@%d %s %s=%q", e.Index, e.Term, cmd.Op, cmd.Key, cmd.Value)
+	}
+	return e.String()
+}
+
+// --- cluster ---
+
+// clusterLeader: cluster leader.
+func (r *repl) clusterLeader(context.Context, []string) error {
+	fmt.Fprintln(r.out, r.c.Leader()) // graft.None if no leader
+	return nil
+}
+
+// clusterDiff: cluster diff. Compares every node's data to the first node's.
+func (r *repl) clusterDiff(context.Context, []string) error {
+	ref, err := r.c.Data(r.c.peers[0])
+	if err != nil {
+		return err
+	}
+	for _, id := range r.c.peers[1:] {
+		s, err := r.c.Data(id)
+		if err != nil {
+			return err
+		}
+		same := maps.EqualFunc(ref.Data, s.Data, bytes.Equal)
+		fmt.Fprintf(r.out, "node %d vs %d: same=%t index=%d/%d\n",
+			id, r.c.peers[0], same, s.Index, ref.Index)
+	}
+	return nil
+}
+
+// clusterTransfer: cluster transfer <id>.
+func (r *repl) clusterTransfer(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: cluster transfer <id>")
+	}
+	to, err := parseID(args[0])
+	if err != nil {
+		return err
+	}
+	if err := r.c.Transfer(ctx, to); err != nil {
+		return err
+	}
+	fmt.Fprintf(r.out, "leader=%d\n", to)
+	return nil
+}
+
+// --- repl ---
+
+// help: help.
+func (r *repl) help(context.Context, []string) error {
+	for _, name := range slices.Sorted(maps.Keys(r.cmds)) {
+		fmt.Fprintln(r.out, name)
+	}
+	return nil
+}
+
+func exit(context.Context, []string) error { return errExit }

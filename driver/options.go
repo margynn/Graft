@@ -8,7 +8,7 @@ import (
 // Buffer sizes: internal tuning, not exposed.
 const (
 	inboxSize   = 512 // inbound envelopes waiting for the loop
-	mailboxSize = 16  // outbound envelopes per peer
+	maxInflight = 16  // concurrent Sends per peer
 	applySize   = 64  // committed batches waiting for the applier
 )
 
@@ -16,9 +16,10 @@ const (
 type Option func(*options)
 
 type options struct {
-	tickInterval time.Duration
-	sendTimeout  time.Duration
-	logger       *slog.Logger
+	tickInterval             time.Duration
+	sendTimeout              time.Duration
+	compactionThresholdBytes uint64
+	logger                   *slog.Logger
 }
 
 func defaults() options {
@@ -42,4 +43,8 @@ func WithLogger(l *slog.Logger) Option {
 // WithSendTimeout bounds each Transport.Send.
 func WithSendTimeout(timeout time.Duration) Option {
 	return func(o *options) { o.sendTimeout = timeout }
+}
+
+func WithCompactionThresholdBytes(n uint64) Option {
+	return func(o *options) { o.compactionThresholdBytes = n }
 }

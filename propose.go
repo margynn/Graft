@@ -20,14 +20,23 @@ func (n *nodeState) onPropose(p *Propose) []Output {
 		}
 		return []Output{res}
 	}
-
+	if uint64(len(p.Data)) > n.maxBytePerMsg {
+		return []Output{
+			&ProposalResult{
+				ID:       p.ID,
+				Accepted: false,
+				Leader:   n.lead,
+				Index:    0,
+				Term:     0,
+			},
+		}
+	}
 	e := Entry{
 		Content: EntryPropose{Data: p.Data},
 		Term:    n.persistent.currentTerm,
 		Index:   n.persistent.log.lastIndex() + 1,
 	}
 	n.persistent.log.appendEntries([]Entry{e})
-	n.advanceCommit() // single-node cluster: commits right away
 	result := []Output{
 		&ProposalResult{
 			ID:       p.ID,

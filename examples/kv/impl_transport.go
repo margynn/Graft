@@ -55,13 +55,23 @@ func (t *transport) Send(ctx context.Context, to graft.NodeID, payload []byte) e
 	return nil
 }
 
-func (t *transport) serve(id graft.NodeID, d *driver.D) error {
+// server returns the HTTP server of node id. lookup resolves the running driver on each
+// request (nil while the node is down), so a restarted node keeps its address.
+func (t *transport) server(
+	id graft.NodeID,
+	lookup func() *driver.D,
+) (*http.Server, net.Listener, error) {
 	ln, ok := t.lns[id]
 	if !ok {
-		return errors.New("unknown node")
+		return nil, nil, errors.New("unknown node")
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /raft", func(w http.ResponseWriter, r *http.Request) {
+		d := lookup()
+		if d == nil {
+			http.Error(w, "node down", http.StatusServiceUnavailable)
+			return
+		}
 		payload, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -72,9 +82,5 @@ func (t *transport) serve(id graft.NodeID, d *driver.D) error {
 		}
 	})
 	//nolint:exhaustruct_v5 // stdlib struct: keep its defaults
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	if err := srv.Serve(ln); err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
-	return nil
+	return &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}, ln, nil
 }

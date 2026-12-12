@@ -8,10 +8,6 @@ import (
 )
 
 var (
-	// ErrReceiveStopped is returned by Transport.Receive when it will never deliver
-	// again. It is fatal: the driver stops. Any other Receive error is retried.
-	ErrReceiveStopped = errors.New("transport: receive stopped")
-
 	// ErrStopped is returned once the driver is stopped.
 	ErrStopped = errors.New("driver: stopped")
 

@@ -62,7 +62,7 @@ func TestOnAppendEntries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			n := newNodeState(1, []NodeID{2, 3}, 0)
+			n := newNodeState(1, []NodeID{2, 3}, options{})
 			n.persistent.currentTerm = 2
 			n.persistent.log = raftLog{entries: entries}
 			got := n.step(recv(2, &AppendEntries{Term: tt.term, PrevLogIndex: 1, PrevLogTerm: 2}))
@@ -237,7 +237,7 @@ func TestAdvanceCommit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			n := newNodeState(1, tt.peers, 0)
+			n := newNodeState(1, tt.peers, options{})
 			n.persistent.currentTerm = 2
 			for i, term := range tt.terms {
 				n.persistent.log.appendEntries(
@@ -259,7 +259,7 @@ func TestAdvanceCommit(t *testing.T) {
 func TestAdvanceCommitNonLeader(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, nil, 0)
+	n := newNodeState(1, nil, options{})
 	n.persistent.currentTerm = 2
 	n.persistent.log.appendEntries([]Entry{{Index: 1, Term: 2, Content: EntryNoop{}}})
 	n.advanceCommit()
@@ -272,12 +272,12 @@ func TestAppendEntriesResponseAdvancesCommit(t *testing.T) {
 	t.Parallel()
 
 	n := leaderAt(2)
-	n.persistent.log.appendEntries([]Entry{{Index: 1, Term: 2, Content: EntryNoop{}}})
-	n.onAppendEntriesResponse(2, &AppendEntriesResponse{
-		Term: 2, Success: true, MatchIndex: 1,
-	})
-	if n.volatile.commitIndex != 1 {
-		t.Fatalf("commit = %d, want 1", n.volatile.commitIndex)
+	n.persistent.log.appendEntries([]Entry{{Index: 2, Term: 2, Content: EntryNoop{}}})
+	n.step(recv(2, &AppendEntriesResponse{
+		Term: 2, Success: true, MatchIndex: 2,
+	}))
+	if n.volatile.commitIndex != 2 {
+		t.Fatalf("commit = %d, want 2", n.volatile.commitIndex)
 	}
 }
 
@@ -425,7 +425,7 @@ func TestAppendEntriesResponseIgnored(t *testing.T) {
 			}
 			out := n.onAppendEntriesResponse(tt.from, &AppendEntriesResponse{Term: tt.term})
 			if len(out) != 0 || len(l.recentActive) != 0 ||
-				l.nextIndex[2] != 1 || len(l.nextIndex) != 2 {
+				l.nextIndex[2] != 2 || len(l.nextIndex) != 2 {
 				t.Fatal("ignored response changed replication or activity tracking")
 			}
 		})
@@ -435,7 +435,7 @@ func TestAppendEntriesResponseIgnored(t *testing.T) {
 func TestHeartbeatNonLeader(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	if got := n.heartbeat(); got != nil {
 		t.Fatalf("follower heartbeat = %+v, want nil", got)
 	}
@@ -446,7 +446,7 @@ func TestHeartbeatNonLeader(t *testing.T) {
 func TestFigure8OldTermEntryNotCommittedByCount(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 2, Content: EntryNoop{}}}}
 	n.persistent.currentTerm = 3
 	n.becomeCandidate() // term 4
@@ -486,7 +486,7 @@ func TestConflictHintCatchUp(t *testing.T) {
 	leaderNode.persistent.log = withTerms(1, 1, 4, 4, 4, 4, 5, 5, 5, 5)
 	l := leaderNode.role.(*leader)
 	l.nextIndex[2] = leaderNode.persistent.log.lastIndex() + 1
-	follower := newNodeState(2, []NodeID{1, 3}, 0)
+	follower := newNodeState(2, []NodeID{1, 3}, options{})
 	follower.persistent.log = withTerms(1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3)
 
 	// Expected: prev=10 rejected (term 3 starts at 6), prev=5 rejected (term 2 starts

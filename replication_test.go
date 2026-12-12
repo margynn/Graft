@@ -9,7 +9,7 @@ import (
 func TestAppendEntriesPartialRPCDoesNotDecreaseCommit(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, nil, 0)
+	n := newNodeState(1, nil, options{})
 	entries := []Entry{
 		{Index: 1, Term: 1, Content: EntryNoop{}},
 		{Index: 2, Term: 1, Content: EntryNoop{}},
@@ -37,7 +37,7 @@ func TestAppendEntriesPartialRPCDoesNotDecreaseCommit(t *testing.T) {
 func TestAppendEntriesPanicsOnCommittedConflict(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, nil, 0)
+	n := newNodeState(1, nil, options{})
 	n.persistent.log = raftLog{entries: []Entry{{Index: 1, Term: 1, Content: EntryNoop{}}}}
 	n.volatile.commitIndex = 1
 	defer func() {
@@ -84,7 +84,7 @@ func TestAppendEntriesRejectsInvalidIndices(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			n := newNodeState(1, nil, 0)
+			n := newNodeState(1, nil, options{})
 			wantLog := []Entry{
 				{Index: 1, Term: 1, Content: EntryNoop{}},
 				{Index: 2, Term: 1, Content: EntryNoop{}},
@@ -229,7 +229,7 @@ func TestAppendEntries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			n := newNodeState(1, nil, 0)
+			n := newNodeState(1, nil, options{})
 			n.persistent.log = raftLog{entries: slices.Clone(tt.log)}
 			n.volatile.commitIndex = tt.commit
 			if resp := n.appendEntries(&tt.message); resp.Success != tt.wantOK {
@@ -248,7 +248,7 @@ func TestAppendEntries(t *testing.T) {
 func TestStepPersistsAppendedEntriesFirst(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	entries := []Entry{
 		{Index: 1, Term: 1, Content: EntryNoop{}},
 		{Index: 2, Term: 1, Content: EntryNoop{}},
@@ -267,7 +267,7 @@ func TestStepPersistsAppendedEntriesFirst(t *testing.T) {
 func TestStepNoPersistForDuplicateEntries(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	m := &AppendEntries{Term: 1, Entries: []Entry{{Index: 1, Term: 1, Content: EntryNoop{}}}}
 	n.step(recv(2, m))
 	for _, o := range n.step(recv(2, m)) {
@@ -280,7 +280,7 @@ func TestStepNoPersistForDuplicateEntries(t *testing.T) {
 func TestStepPersistsFromConflict(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	n.step(
 		recv(
 			2,
@@ -311,7 +311,7 @@ func TestStepPersistsFromConflict(t *testing.T) {
 func TestPersistEntriesDoNotAliasLog(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	m := &AppendEntries{Entries: []Entry{{Index: 1, Term: 0, Content: EntryNoop{}}}}
 	got := n.step(recv(2, m))
 	got[0].(*Persist).Entries[0].Term = 9
@@ -323,7 +323,7 @@ func TestPersistEntriesDoNotAliasLog(t *testing.T) {
 func TestStepFollowerEmitsCommitOnAdvance(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, 0)
+	n := newNodeState(1, []NodeID{2, 3}, options{})
 	m := &AppendEntries{
 		Term:         1,
 		Entries:      []Entry{{Index: 1, Term: 1, Content: EntryNoop{}}},
@@ -354,7 +354,7 @@ func TestAppendEntriesConflictHint(t *testing.T) {
 		{"too short", 10, 3, 7, 0},
 		{"term mismatch", 5, 3, 3, 2},
 	} {
-		n := newNodeState(1, nil, 0)
+		n := newNodeState(1, nil, options{})
 		n.persistent.log = log112223()
 		resp := n.appendEntries(&AppendEntries{
 			PrevLogIndex: tt.prevIndex,

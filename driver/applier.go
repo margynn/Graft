@@ -29,7 +29,7 @@ func (a *applier) run(ctx context.Context) error {
 			return nil
 
 		case b := <-a.applyc:
-			if err := a.apply(ctx, b); err != nil {
+			if err := a.apply(b); err != nil {
 				return err
 			}
 		}
@@ -38,13 +38,13 @@ func (a *applier) run(ctx context.Context) error {
 
 // apply hands committed entries to the state machine, in order. An error is fatal: the
 // entry is replayed after restart.
-func (a *applier) apply(ctx context.Context, b commitBatch) error {
+func (a *applier) apply(b commitBatch) error {
 	for _, e := range b.entries {
 		if e.Index <= a.applied {
 			continue // already applied
 		}
 		if propose, ok := e.Content.(graft.EntryPropose); ok {
-			data, err := a.machine.Apply(ctx, e.Index, propose.Data)
+			data, err := a.machine.Apply(e.Index, propose.Data)
 			if err != nil {
 				return fmt.Errorf("apply %d: %w", e.Index, err)
 			}

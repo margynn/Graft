@@ -33,9 +33,10 @@ type Node struct {
 type Option func(*options)
 
 type options struct {
-	persist Persist
-	seed    uint64
-	commit  Index
+	persist       Persist
+	seed          uint64
+	commit        Index
+	maxBytePerMsg uint64
 }
 
 // WithSeed makes the randomized election timeouts deterministic. Default: 0.
@@ -59,6 +60,13 @@ func WithAppliedIndex(index Index) Option {
 	return func(o *options) { o.commit = index }
 }
 
+// Limit the size of messages over the wire.
+func WithMaxBytePerMsg(size uint64) Option {
+	return func(o *options) { o.maxBytePerMsg = size }
+}
+
+// const MaxBytesPerMsg = 32 << 10 // 32 Kib
+
 // NewNode returns a follower. peers lists the other cluster members (id excluded).
 // Without options, it starts at term 0 with an empty log.
 func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
@@ -72,14 +80,7 @@ func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
 	if err := o.validateRestore(); err != nil {
 		return nil, err
 	}
-	s := newNodeState(id, peers, o.seed)
-	s.volatile.commitIndex = o.commit
-	s.persistent = persistentState{
-		log:         raftLog{entries: o.persist.Entries, written: 0},
-		currentTerm: o.persist.Term,
-		votedFor:    o.persist.VotedFor,
-	}
-	return &Node{s: s}, nil
+	return &Node{s: newNodeState(id, peers, o)}, nil
 }
 
 // validateMembers checks id is not None and peers holds distinct ids, none None or id.
@@ -100,8 +101,9 @@ func validateMembers(id NodeID, peers []NodeID) error {
 // validateRestore checks the restored log is contiguous from 1, with terms non-decreasing
 // and not above the hard state, and the commit index within it.
 func (o *options) validateRestore() error {
+	first := o.persist.SnapshotIndex + 1
 	for i, e := range o.persist.Entries {
-		if e.Index != Index(i+1) ||
+		if e.Index != first+Index(i) ||
 			(i > 0 && e.Term < o.persist.Entries[i-1].Term) ||
 			e.Term > o.persist.Term {
 			return fmt.Errorf(
@@ -113,7 +115,7 @@ func (o *options) validateRestore() error {
 			)
 		}
 	}
-	if last := Index(len(o.persist.Entries)); o.commit > last {
+	if last := o.persist.SnapshotIndex + Index(len(o.persist.Entries)); o.commit > last {
 		return fmt.Errorf("%w: commit %d beyond last entry %d", ErrInvalidEntries, o.commit, last)
 	}
 	return nil
@@ -125,27 +127,42 @@ func (n *Node) Step(in Input) []Output {
 	return n.s.step(in)
 }
 
-// Role returns the current role.
-func (n *Node) Role() Role {
-	return n.s.role.kind()
+// Status is a snapshot of the node's state, safe to share.
+type Status struct {
+	ID        NodeID
+	Role      Role
+	Leader    NodeID // local view, None if unknown
+	Term      Term
+	Commit    Index
+	LastIndex Index
+	LogBytes  uint64
 }
 
-// Leader returns the known leader of the current term, or None.
-func (n *Node) Leader() NodeID {
-	return n.s.lead
+// Status returns a snapshot of the node's state.
+func (n *Node) Status() Status {
+	return Status{
+		ID:        n.s.id,
+		Role:      n.s.role.kind(),
+		Leader:    n.s.lead,
+		Term:      n.s.persistent.currentTerm,
+		Commit:    n.s.volatile.commitIndex,
+		LastIndex: n.s.persistent.log.lastIndex(),
+		LogBytes:  n.s.persistent.log.size(),
+	}
 }
 
 // nodeState is the state of a single Raft node (Figure 2).
 type nodeState struct {
+	id              NodeID
+	lead            NodeID
 	rng             *rand.Rand
 	role            role
 	peers           peers
 	persistent      persistentState
 	volatile        volatileState
-	id              NodeID
-	lead            NodeID
 	elapsed         int // ticks since last election timer reset
 	electionTimeout int // randomized at each reset (§5.2)
+	maxBytePerMsg   uint64
 }
 
 // persistentState is updated on stable storage before responding to RPCs (Figure 2).
@@ -162,22 +179,32 @@ type volatileState struct {
 }
 
 // newNodeState returns a follower at term 0. seed makes timeouts deterministic.
-func newNodeState(id NodeID, peers []NodeID, seed uint64) *nodeState {
+func newNodeState(id NodeID, peers []NodeID, opts options) *nodeState {
+	var maxBytePerMsg uint64 = 32 << 10 // 32 Kib
+	if opts.maxBytePerMsg == 0 {
+		opts.maxBytePerMsg = maxBytePerMsg
+	}
 	n := &nodeState{
 		id:    id,
 		peers: newPeers(peers),
 		role:  &follower{},
 		// Timing jitter, not security.
-		rng: rand.New(rand.NewPCG(seed, uint64(id))), //nolint:gosec // see above
+		rng: rand.New(rand.NewPCG(opts.seed, uint64(id))), //nolint:gosec // see above
 		persistent: persistentState{
-			log:         raftLog{entries: nil, written: 0},
-			currentTerm: 0,
-			votedFor:    None,
+			log: raftLog{
+				snapshotIndex: opts.persist.SnapshotIndex,
+				snapshotTerm:  opts.persist.SnapshotTerm,
+				entries:       opts.persist.Entries,
+				written:       0,
+			},
+			currentTerm: opts.persist.Term,
+			votedFor:    opts.persist.VotedFor,
 		},
-		volatile:        volatileState{commitIndex: 0},
+		volatile:        volatileState{commitIndex: max(opts.commit, opts.persist.SnapshotIndex)},
 		lead:            None,
 		elapsed:         0,
 		electionTimeout: 0,
+		maxBytePerMsg:   opts.maxBytePerMsg,
 	}
 	n.resetTimer()
 	return n
@@ -233,6 +260,14 @@ func (n *nodeState) becomeLeader() {
 	n.role = l
 	n.lead = n.id
 	n.elapsed = 0
+	// appends a no-op entry (§5.4.2, thesis §6.4): entries
+	// from earlier terms commit only with a current-term entry. Without it, they would wait for
+	// the next client proposal. The heartbeat replicates it, since nextIndex points to it.
+	n.persistent.log.appendEntries([]Entry{{
+		Content: EntryNoop{},
+		Term:    n.persistent.currentTerm,
+		Index:   n.persistent.log.lastIndex() + 1,
+	}})
 }
 
 // quorum is the majority size of the cluster, self included.
@@ -250,4 +285,30 @@ func (n *nodeState) checkQuorum(l *leader) {
 	}
 	clear(l.recentActive) // start a new window
 	n.elapsed = 0
+}
+
+// advanceCommit commits the highest eligible index replicated on a majority.
+func (n *nodeState) advanceCommit() {
+	l, ok := n.role.(*leader)
+	if !ok {
+		return
+	}
+	for index := n.persistent.log.lastIndex(); index > n.volatile.commitIndex; index-- {
+		// Only a current-term entry can be committed by counting replicas: an older one on a
+		// majority can still be overwritten by a leader with a later last term (§5.4.2,
+		// Figure 8). Committing a current-term entry also commits its entire prefix.
+		if n.persistent.log.termAt(index) != n.persistent.currentTerm {
+			continue
+		}
+		count := 1 // The leader itself holds every entry in its log.
+		for _, peer := range n.peers.all() {
+			if l.matchIndex[peer] >= index {
+				count++
+			}
+		}
+		if count >= n.quorum() {
+			n.volatile.commitIndex = index
+			break // Descending traversal found the highest eligible index.
+		}
+	}
 }

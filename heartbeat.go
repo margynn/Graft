@@ -19,9 +19,17 @@ func (n *nodeState) sendAppendEntries(to NodeID, next Index) Output {
 	if next == 0 || next > n.persistent.log.lastIndex()+1 {
 		panic("graft: follower nextIndex out of bounds")
 	}
+	if next <= n.persistent.log.snapshotIndex { // entry next is compacted
+		return n.send(to, &InstallSnapshot{
+			Term:              n.persistent.currentTerm,
+			LeaderID:          n.id,
+			LastIncludedIndex: n.persistent.log.snapshotIndex,
+			LastIncludedTerm:  n.persistent.log.snapshotTerm,
+		})
+	}
 	prev := next - 1
 	message := AppendEntries{
-		Entries:      n.persistent.log.entriesFrom(next, MaxBytesPerMsg),
+		Entries:      n.persistent.log.entriesFrom(next, n.maxBytePerMsg),
 		Term:         n.persistent.currentTerm,
 		PrevLogIndex: prev,
 		PrevLogTerm:  n.persistent.log.termAt(prev),
@@ -60,66 +68,28 @@ func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
 // onAppendEntriesResponse advances replication and commit progress. Any response
 // from a peer in the current term counts for CheckQuorum, including a rejection.
 func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesResponse) []Output {
-	l, ok := n.role.(*leader)
-	if !ok || m.Term != n.persistent.currentTerm {
-		return nil // no longer leader, or late reply to an older leadership
-	}
-	_, known := l.nextIndex[from]
-	if !known {
+	l, ok := n.replyingLeader(from, m.Term)
+	if !ok {
 		return nil
 	}
-	l.recentActive[from] = struct{}{}
 
-	var out []Output
 	if m.Success {
-		// Ignore an invalid acknowledgement from a peer rather than crashing
-		// the leader: a response cannot confirm entries absent from our log.
-		if m.MatchIndex > n.persistent.log.lastIndex() {
-			return nil
+		n.confirm(l, from, m.MatchIndex)
+		if from == l.transferee { // Retry transfer when matchIndex equals lastIndex
+			return n.maybeSendTimeoutNow(l)
 		}
-		l.acknowledge(from, m.MatchIndex)
-		// Retry transfer when matchIndex equals lastIndex
-		if from == l.transferee {
-			out = append(out, n.maybeSendTimeoutNow(l)...)
-		}
-	} else {
-		// Fast backoff: the leader turns the follower's hint into a retry index using its
-		// own log (retryIndex), then backoff clamps it to safe bounds. A rejection
-		// without hint (ConflictIndex 0) falls back to just after the confirmed prefix.
-		retry := n.persistent.log.retryIndex(m.ConflictIndex, m.ConflictTerm)
-		if l.backoff(from, retry) {
-			// Retry only after a real backoff, avoiding a rejection loop at the
-			// lower bound. Delayed rejections may cause redundant retransmission.
-			out = append(out, n.sendAppendEntries(from, l.nextIndex[from]))
-		}
+		return nil
 	}
 
-	n.advanceCommit()
+	// Fast backoff: the leader turns the follower's hint into a retry index using its
+	// own log (retryIndex), then backoff clamps it to safe bounds. A rejection
+	// without hint (ConflictIndex 0) falls back to just after the confirmed prefix.
+	var out []Output
+	retry := n.persistent.log.retryIndex(m.ConflictIndex, m.ConflictTerm)
+	if l.backoff(from, retry) {
+		// Retry only after a real backoff, avoiding a rejection loop at the
+		// lower bound. Delayed rejections may cause redundant retransmission.
+		out = append(out, n.sendAppendEntries(from, l.nextIndex[from]))
+	}
 	return out
-}
-
-// advanceCommit commits the highest eligible index replicated on a majority.
-func (n *nodeState) advanceCommit() {
-	l, ok := n.role.(*leader)
-	if !ok {
-		return
-	}
-	for index := n.persistent.log.lastIndex(); index > n.volatile.commitIndex; index-- {
-		// Only a current-term entry can be committed by counting replicas: an older one on a
-		// majority can still be overwritten by a leader with a later last term (§5.4.2,
-		// Figure 8). Committing a current-term entry also commits its entire prefix.
-		if n.persistent.log.termAt(index) != n.persistent.currentTerm {
-			continue
-		}
-		count := 1 // The leader itself holds every entry in its log.
-		for _, peer := range n.peers.all() {
-			if l.matchIndex[peer] >= index {
-				count++
-			}
-		}
-		if count >= n.quorum() {
-			n.volatile.commitIndex = index
-			break // Descending traversal found the highest eligible index.
-		}
-	}
 }

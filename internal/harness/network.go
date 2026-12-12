@@ -50,6 +50,9 @@ func (c *C) deliver() error {
 		if !c.reachable(env) {
 			continue
 		}
+		if _, ok := env.Message.(*graft.InstallSnapshot); ok {
+			c.installs++
+		}
 		if _, err := c.step(env.To, &graft.Receive{Envelope: env}); err != nil {
 			return err
 		}

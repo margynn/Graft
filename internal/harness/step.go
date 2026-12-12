@@ -2,6 +2,7 @@ package harness
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/margynn/graft"
 )
@@ -32,6 +33,11 @@ func (c *C) Tick() error {
 		if _, err := c.step(id, &graft.Tick{}); err != nil {
 			return err
 		}
+		if c.chance(10) {
+			if err := c.Compact(id); err != nil {
+				return err
+			}
+		}
 	}
 	if err := c.deliver(); err != nil {
 		return err
@@ -48,7 +54,7 @@ func (c *C) step(id graft.NodeID, input graft.Input) (out []graft.Output, err er
 		}
 	}()
 	m := c.nodes[id]
-	wasLeader := m.raft.Role() == graft.RoleLeader
+	wasLeader := m.raft.Status().Role == graft.RoleLeader
 	out = m.raft.Step(input)
 	if err := c.apply(id, out); err != nil {
 		return nil, err
@@ -63,15 +69,18 @@ func (c *C) apply(id graft.NodeID, out []graft.Output) error {
 		return err
 	}
 	m := c.nodes[id]
-	isLeader := m.raft.Role() == graft.RoleLeader
+	isLeader := m.raft.Status().Role == graft.RoleLeader
 	for _, o := range out {
 		switch e := o.(type) {
 		case *graft.Persist:
-			if err := m.persist(*e, isLeader); err != nil {
+			if err := c.persist(m, *e, isLeader); err != nil {
 				return err
 			}
 		case *graft.Commit:
 			if err := c.checkCommit(m, e.Index); err != nil {
+				return err
+			}
+			if err := checkCommitEntries(m, e); err != nil {
 				return err
 			}
 			m.commit = e.Index
@@ -89,11 +98,22 @@ func (c *C) apply(id graft.NodeID, out []graft.Output) error {
 
 // persist checks p against the disk, then writes it. Nil Entries: log unchanged;
 // otherwise the log is overwritten from Entries[0].Index.
-func (m *member) persist(p graft.Persist, isLeader bool) error {
+func (c *C) persist(m *member, p graft.Persist, isLeader bool) error {
 	if err := checkState(m.disk.state, p); err != nil {
 		return err
 	}
-	m.disk.state.Term, m.disk.state.VotedFor = p.Term, p.VotedFor
+	if p.SnapshotIndex < m.disk.state.SnapshotIndex {
+		return fmt.Errorf(
+			"snapshot decreases: %d -> %d",
+			m.disk.state.SnapshotIndex,
+			p.SnapshotIndex,
+		)
+	}
+	m.disk.state.Term = p.Term
+	m.disk.state.VotedFor = p.VotedFor
+	if p.SnapshotIndex > m.disk.state.SnapshotIndex {
+		return c.persistSnapshot(m, p)
+	}
 	if len(p.Entries) == 0 {
 		return nil
 	}
@@ -101,6 +121,32 @@ func (m *member) persist(p graft.Persist, isLeader bool) error {
 	if err != nil {
 		return err
 	}
+	m.disk.state.Entries = next
+	return nil
+}
+
+// persistSnapshot checks a base Persist: the snapshot holds committed entries only, and
+// no entry the node committed is lost. The disk keeps the full log (prefix from c.committed).
+func (c *C) persistSnapshot(m *member, p graft.Persist) error {
+	x := p.SnapshotIndex
+	if x > graft.Index(len(c.committed)) || c.committed[x-1].Term != p.SnapshotTerm {
+		return fmt.Errorf(
+			"snapshot %d/%d not committed (committed %d)",
+			x,
+			p.SnapshotTerm,
+			len(c.committed),
+		)
+	}
+	next := slices.Concat(c.committed[:x], p.Entries)
+	for i := range graft.Index(len(next)) {
+		if err := checkLogEntry(next, i, p.Term); err != nil {
+			return err
+		}
+	}
+	if graft.Index(len(next)) < m.commit {
+		return fmt.Errorf("snapshot %d drops committed entries (commit %d)", x, m.commit)
+	}
+	m.disk.state.SnapshotIndex, m.disk.state.SnapshotTerm = x, p.SnapshotTerm
 	m.disk.state.Entries = next
 	return nil
 }
