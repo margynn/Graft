@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"io"
+	"iter"
 	"log/slog"
 	"time"
 
@@ -22,54 +23,74 @@ type sender struct {
 func (s *sender) deliver(ctx context.Context, env graft.Envelope) {
 	var err error
 	if _, ok := env.Message.(*graft.InstallSnapshot); ok {
-		err = s.sendSnapshot(ctx, env, s.timeout) // N chunks
+		err = s.sendSnapshot(ctx, env) // N chunks
 	} else {
-		ctx, cancel := context.WithTimeout(ctx, s.timeout)
-		defer cancel()
-		err = s.transport.Send(ctx, env.To, codec.EncodeFrame(&codec.Envelope{Envelope: env}))
+		err = s.sendFrame(ctx, env.To, &codec.Envelope{Envelope: env})
 	}
 	if err != nil {
 		s.log.Debug("send failed", slog.Uint64("to", uint64(env.To)), slog.Any("err", err))
 	}
 }
 
-const chunkSize = 16 // 16bytes
+func (s *sender) sendFrame(ctx context.Context, to graft.NodeID, frame codec.Frame) error {
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	return s.transport.Send(ctx, to, codec.EncodeFrame(frame))
+}
 
-// sendSnapshot streams the state machine to to as chunks; env is carried unchanged.
-func (s *sender) sendSnapshot(
-	ctx context.Context,
-	env graft.Envelope,
-	timeout time.Duration,
-) error {
+// sendSnapshot streams the state machine as chunks; env is carried unchanged.
+func (s *sender) sendSnapshot(ctx context.Context, env graft.Envelope) error {
 	_, r, err := s.snapshotter.Snapshot(ctx)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-	buf := make([]byte, chunkSize)
-
-	for offset := uint64(0); ; {
-		n, err := io.ReadFull(r, buf)
-		done := err == io.EOF || err == io.ErrUnexpectedEOF
-		if err != nil && !done {
+	for c, err := range readChunks(r) {
+		if err != nil {
 			return err
 		}
-		chunk := &codec.Chunk{
+		frame := &codec.Chunk{
 			Msg:    env,
-			Offset: offset,
-			Data:   buf[:n],
-			Done:   done,
+			Offset: c.offset,
+			Data:   c.data,
+			Done:   c.done,
 		}
-		sctx, cancel := context.WithTimeout(ctx, timeout)
-		err = s.transport.Send(sctx, env.To, codec.EncodeFrame(chunk))
-		cancel()
+		if err := s.sendFrame(ctx, env.To, frame); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-		if err != nil {
-			return err // abort: the follower drops the partial snapshot, the leader retries
+// todo: make configurable ?
+const chunkSize = 16 // 16bytes
+
+type chunk struct {
+	offset uint64
+	data   []byte
+	done   bool
+}
+
+func readChunks(r io.Reader) iter.Seq2[chunk, error] {
+	return func(yield func(chunk, error) bool) {
+		buf := make([]byte, chunkSize)
+		var offset uint64
+		for {
+			n, err := io.ReadFull(r, buf)
+			done := err == io.EOF || err == io.ErrUnexpectedEOF
+			if err != nil && !done {
+				yield(chunk{}, err)
+				return
+			}
+			c := chunk{
+				offset: offset,
+				data:   buf[:n],
+				done:   done,
+			}
+			if !yield(c, nil) || done {
+				return
+			}
+			offset += uint64(n)
 		}
-		if done {
-			return nil
-		}
-		offset += uint64(n)
 	}
 }
