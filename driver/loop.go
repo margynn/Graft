@@ -190,11 +190,14 @@ func (l *loop) onSend(env graft.Envelope) {
 		sem = make(chan struct{}, maxInflight)
 		l.sending[env.To] = sem
 	}
+
+	snap := l.compaction.current
+
 	select {
 	case sem <- struct{}{}:
 		l.spawn(func(ctx context.Context) error {
 			defer func() { <-sem }()
-			l.sender.deliver(ctx, env)
+			l.sender.deliver(ctx, env, snap)
 			return nil
 		})
 	default: // peer saturated: drop, Raft resends
@@ -253,7 +256,6 @@ func (l *loop) snapshot(ctx context.Context) error {
 	case l.compaction.ready <- snapshot:
 		return nil
 	case <-ctx.Done():
-		snapshot.Reader.Close()
 		return nil
 	}
 }

@@ -51,8 +51,8 @@ type StateMachine interface {
 }
 
 type Snapshot struct {
-	Index  graft.Index
-	Reader io.ReadCloser
+	Index graft.Index
+	Open  func(context.Context) (io.ReadCloser, error)
 }
 
 // Snapshotter captures and restores the same state managed by StateMachine.
@@ -67,7 +67,7 @@ type Snapshotter interface {
 	// state and index atomically: after success, LastApplied returns index; after a
 	// crash, recovery must never expose a partial restore.
 	// The caller pauses Apply and Snapshot until Restore returns, and closes reader.
-	Restore(ctx context.Context, snapshot *Snapshot) error
+	Restore(ctx context.Context, index graft.Index, reader io.ReadCloser) error
 
 	// Prune releases snapshots with an index strictly less than before.
 	// Readers already open must remain usable until closed.

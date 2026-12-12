@@ -21,15 +21,24 @@ type sender struct {
 }
 
 // deliver sends env, bounded by timeout. A failure is dropped: Raft resends.
-func (s *sender) deliver(ctx context.Context, env graft.Envelope) {
+func (s *sender) deliver(
+	ctx context.Context,
+	env graft.Envelope,
+	snap *Snapshot,
+) {
 	var err error
 	if m, ok := env.Message.(*graft.InstallSnapshot); ok {
-		err = s.sendSnapshot(ctx, env.To, *m) // N chunks
+		err = s.sendSnapshot(ctx, env.To, *m, snap)
 	} else {
-		err = s.sendFrame(ctx, env.To, &codec.Envelope{Envelope: env})
+		err = s.sendFrame(ctx, env.To, &codec.Envelope{
+			Envelope: env,
+		})
 	}
 	if err != nil {
-		s.log.Debug("send failed", slog.Uint64("to", uint64(env.To)), slog.Any("err", err))
+		s.log.Debug("send failed",
+			slog.Uint64("to", uint64(env.To)),
+			slog.Any("err", err),
+		)
 	}
 }
 
@@ -43,25 +52,30 @@ func (s *sender) sendFrame(ctx context.Context, to graft.NodeID, frame codec.Fra
 func (s *sender) sendSnapshot(
 	ctx context.Context,
 	to graft.NodeID,
-	snapshot graft.InstallSnapshot,
+	msg graft.InstallSnapshot,
+	snap *Snapshot,
 ) error {
-	index, r, err := s.snapshotter.Snapshot(ctx)
+	if snap == nil {
+		return fmt.Errorf("snapshot unavailable")
+	}
+	if snap.Index != msg.LastIncludedIndex {
+		return fmt.Errorf(
+			"snapshot index mismatch: got %d, want %d",
+			snap.Index, msg.LastIncludedIndex,
+		)
+	}
+	r, err := snap.Open(ctx)
 	if err != nil {
 		return err
 	}
-	if index != snapshot.LastIncludedIndex {
-		return fmt.Errorf(
-			"snapshot index mismatch: got %d, want %d",
-			index, snapshot.LastIncludedIndex,
-		)
-	}
 	defer r.Close()
+
 	for c, err := range readChunks(r) {
 		if err != nil {
 			return err
 		}
 		frame := &codec.Chunk{
-			Snapshot: snapshot,
+			Snapshot: msg,
 			Offset:   c.offset,
 			Data:     c.data,
 			Done:     c.done,
