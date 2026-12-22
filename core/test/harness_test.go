@@ -12,6 +12,7 @@ import (
 // seeds always run with `go test`, as fuzz corpus. Add here every seed that once failed,
 // so it stays a regression test. Fuzzing (see README) explores other seeds.
 var seeds = []uint64{
+	// Defaults
 	0x42,
 	0xCAFE_BABE,
 	0xDEAD_BEEF,
@@ -32,6 +33,9 @@ var seeds = []uint64{
 	0x0BAD_F00D,
 	0xA5A5_A5A5,
 	0x5A5A_5A5A,
+
+	// Fuzz targets
+	195948780,
 }
 
 // FuzzHarness fuzzes the cluster and verifies all invariants.

@@ -80,6 +80,9 @@ func (c *C) checkLeader(id graft.NodeID, wasLeader bool) error {
 	}
 
 	for i, e := range c.committed {
+		if e.Term >= term {
+			continue
+		}
 		if i >= len(node.disk.state.Entries) || !sameEntry(node.disk.state.Entries[i], e) {
 			return fmt.Errorf(
 				"leader completeness: leader of term %d misses committed %+v",
