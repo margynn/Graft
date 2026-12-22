@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // Envelope carries a core message.

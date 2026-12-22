@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // checkCommit checks a Commit (Figure 2): commitIndex only increases (Commit is emitted

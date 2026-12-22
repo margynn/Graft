@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // envelopes holds one or more cases per message type; TestEnvelopeCoversEveryType keeps it

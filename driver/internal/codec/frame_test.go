@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 func TestDecodeFrameInvalid(t *testing.T) {

@@ -1,4 +1,4 @@
-# harness
+# Harness
 
 Deterministic simulation of a graft cluster, driven only through graft's public API.
 Every `Step` output is checked against Raft invariants where it happens.

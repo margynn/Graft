@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // checkSend checks a Send: the node builds the Envelope, so From is always its own id.

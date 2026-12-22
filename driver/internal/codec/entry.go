@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // appendEntries appends entries, count-prefixed.

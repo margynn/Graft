@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // handler runs one command; args are the words after its name.

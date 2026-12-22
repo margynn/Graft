@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // Ticks runs n rounds (see Tick), stopping at the first invariant violation.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // applier is the only user of the state machine. It applies committed batches off the

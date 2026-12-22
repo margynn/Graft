@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 func chunk(data []byte, done bool) *Chunk {

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // EncodeSegment encodes p for Storage.Put.

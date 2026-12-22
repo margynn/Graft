@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 func TestBuild(t *testing.T) {

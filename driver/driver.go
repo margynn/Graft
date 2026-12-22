@@ -9,7 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 	"github.com/margynn/graft/driver/internal/codec"
 )
 

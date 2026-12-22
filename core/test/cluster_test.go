@@ -1,12 +1,12 @@
-package internal
+package test_test
 
 import (
 	"log"
 	"math/rand/v2"
 	"testing"
 
-	"github.com/margynn/graft"
-	"github.com/margynn/graft/internal/harness"
+	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core/test/harness"
 )
 
 // seeds always run with `go test`, as fuzz corpus. Add here every seed that once failed,

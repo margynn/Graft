@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // checkState checks a Persist against the previous one (Figure 2): currentTerm never

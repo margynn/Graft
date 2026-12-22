@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 func TestSegmentRoundTrip(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 	"github.com/margynn/graft/driver"
 )
 

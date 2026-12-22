@@ -1,6 +1,6 @@
 package harness
 
-import "github.com/margynn/graft"
+import graft "github.com/margynn/graft/core"
 
 // send puts the Send outputs on the network, dropping those that cannot be delivered.
 func (c *C) send(s *graft.Send) {

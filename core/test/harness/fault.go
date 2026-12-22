@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // ErrChaos is returned by manual crash control when chaos crashes are enabled.

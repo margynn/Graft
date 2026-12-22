@@ -4,7 +4,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 // Storage is a durable key -> blob store. The driver owns every key and byte; the

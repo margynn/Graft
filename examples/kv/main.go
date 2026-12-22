@@ -4,7 +4,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/margynn/graft"
+	graft "github.com/margynn/graft/core"
 )
 
 func main() {
