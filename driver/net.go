@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/margynn/graft/core"
-	"github.com/margynn/graft/driver/internal/codec"
+	"github.com/margynn/graft/driver/codec"
 )
 
 // sender holds what a Send needs; stateless, shared by every peer.

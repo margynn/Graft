@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/margynn/graft/core"
-	"github.com/margynn/graft/driver/internal/codec"
+	"github.com/margynn/graft/driver/codec"
 )
 
 // Driver runs a core.Node. It holds only the public API and the lifecycle: the Node

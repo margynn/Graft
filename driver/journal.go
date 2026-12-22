@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/margynn/graft/core"
-	"github.com/margynn/graft/driver/internal/codec"
+	"github.com/margynn/graft/driver/codec"
 )
 
 // journal maps Persist outputs onto Storage: one segment per Persist, replayed in order.
