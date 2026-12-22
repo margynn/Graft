@@ -1,4 +1,4 @@
-package graft
+package core
 
 // heartbeat sends AppendEntries to every peer, replicating missing entries and
 // asserting leadership (§5.2, §5.3).

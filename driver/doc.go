@@ -1,7 +1,7 @@
-// Package driver runs a graft.Node: it performs its storage, transport and state machine
+// Package driver runs a core.Node: it performs its storage, transport and state machine
 // I/O.
 //
-// The core (graft.Node) is pure and synchronous; the driver performs its I/O. One rule
+// The core (core.Node) is pure and synchronous; the driver performs its I/O. One rule
 // drives everything: the loop never waits on the network, only on its own durable I/O.
 //
 // Goroutines:

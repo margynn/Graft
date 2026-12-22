@@ -5,12 +5,12 @@ import (
 	"reflect"
 	"testing"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 func chunk(data []byte, done bool) *Chunk {
 	return &Chunk{
-		Snapshot: graft.InstallSnapshot{
+		Snapshot: core.InstallSnapshot{
 			Term:              3,
 			LeaderID:          1,
 			LastIncludedIndex: 42,

@@ -4,7 +4,7 @@ import (
 	"context"
 	"io"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 // Storage is a durable key -> blob store. The driver owns every key and byte; the
@@ -26,7 +26,7 @@ type Storage interface {
 // Transport moves opaque bytes between nodes.
 type Transport interface {
 	// Send delivers payload to node to. May block until ctx's deadline.
-	Send(ctx context.Context, to graft.NodeID, payload []byte) error
+	Send(ctx context.Context, to core.NodeID, payload []byte) error
 }
 
 // StateMachine applies committed commands, in log order, on every node.
@@ -44,14 +44,14 @@ type StateMachine interface {
 	// LastApplied returns the last index whose effects are durable, persisted atomically
 	// with the state; 0 for an in-memory machine. It may lag (only proposals reach Apply,
 	// entries are replayed), never lead.
-	LastApplied(ctx context.Context) (graft.Index, error)
+	LastApplied(ctx context.Context) (core.Index, error)
 
 	// Apply applies command at index and persists index atomically with the state.
-	Apply(index graft.Index, command []byte) ([]byte, error)
+	Apply(index core.Index, command []byte) ([]byte, error)
 }
 
 type Snapshot struct {
-	Index graft.Index
+	Index core.Index
 	Open  func(context.Context) (io.ReadCloser, error)
 }
 
@@ -67,9 +67,9 @@ type Snapshotter interface {
 	// state and index atomically: after success, LastApplied returns index; after a
 	// crash, recovery must never expose a partial restore.
 	// The caller pauses Apply and Snapshot until Restore returns, and closes reader.
-	Restore(ctx context.Context, index graft.Index, reader io.ReadCloser) error
+	Restore(ctx context.Context, index core.Index, reader io.ReadCloser) error
 
 	// Prune releases snapshots with an index strictly less than before.
 	// Readers already open must remain usable until closed.
-	Prune(ctx context.Context, before graft.Index) error
+	Prune(ctx context.Context, before core.Index) error
 }

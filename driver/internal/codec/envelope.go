@@ -4,14 +4,14 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 // Envelope carries a core message.
-type Envelope struct{ graft.Envelope }
+type Envelope struct{ core.Envelope }
 
 // appendEnvelope appends env, without checksum.
-func appendEnvelope(b []byte, env graft.Envelope) []byte {
+func appendEnvelope(b []byte, env core.Envelope) []byte {
 	// Wire format:
 	//
 	//   envelope = type:u8 (MessageType)
@@ -67,48 +67,48 @@ func appendEnvelope(b []byte, env graft.Envelope) []byte {
 	b = binary.AppendUvarint(b, uint64(env.To))
 
 	switch m := env.Message.(type) {
-	case *graft.RequestVote:
+	case *core.RequestVote:
 		b = binary.AppendUvarint(b, uint64(m.Term))
 		b = binary.AppendUvarint(b, uint64(m.LastLogIndex))
 		b = binary.AppendUvarint(b, uint64(m.LastLogTerm))
 
-	case *graft.RequestVoteResponse:
+	case *core.RequestVoteResponse:
 		b = binary.AppendUvarint(b, uint64(m.Term))
 		b = appendBool(b, m.VoteGranted)
 
-	case *graft.PreVote:
+	case *core.PreVote:
 		b = binary.AppendUvarint(b, uint64(m.Term))
 		b = binary.AppendUvarint(b, uint64(m.LastLogIndex))
 		b = binary.AppendUvarint(b, uint64(m.LastLogTerm))
 
-	case *graft.PreVoteResponse:
+	case *core.PreVoteResponse:
 		b = binary.AppendUvarint(b, uint64(m.Term))
 		b = appendBool(b, m.VoteGranted)
 
-	case *graft.AppendEntries:
+	case *core.AppendEntries:
 		b = binary.AppendUvarint(b, uint64(m.Term))
 		b = binary.AppendUvarint(b, uint64(m.PrevLogIndex))
 		b = binary.AppendUvarint(b, uint64(m.PrevLogTerm))
 		b = binary.AppendUvarint(b, uint64(m.LeaderCommit))
 		b = appendEntries(b, m.Entries)
 
-	case *graft.AppendEntriesResponse:
+	case *core.AppendEntriesResponse:
 		b = binary.AppendUvarint(b, uint64(m.Term))
 		b = appendBool(b, m.Success)
 		b = binary.AppendUvarint(b, uint64(m.MatchIndex))
 		b = binary.AppendUvarint(b, uint64(m.ConflictTerm))
 		b = binary.AppendUvarint(b, uint64(m.ConflictIndex))
 
-	case *graft.TimeoutNow:
+	case *core.TimeoutNow:
 		b = binary.AppendUvarint(b, uint64(m.Term))
 
-	case *graft.InstallSnapshot:
+	case *core.InstallSnapshot:
 		b = binary.AppendUvarint(b, uint64(m.Term))
 		b = binary.AppendUvarint(b, uint64(m.LeaderID))
 		b = binary.AppendUvarint(b, uint64(m.LastIncludedIndex))
 		b = binary.AppendUvarint(b, uint64(m.LastIncludedTerm))
 
-	case *graft.InstallSnapshotResponse:
+	case *core.InstallSnapshotResponse:
 		b = binary.AppendUvarint(b, uint64(m.Term))
 		b = binary.AppendUvarint(b, uint64(m.LastIncludedIndex))
 
@@ -120,108 +120,108 @@ func appendEnvelope(b []byte, env graft.Envelope) []byte {
 
 // decodeEnvelope decodes an envelope (see appendEnvelope) and advances b past it. It
 // panics on invalid input.
-func decodeEnvelope(b *[]byte) graft.Envelope {
-	msgType := graft.MessageType(u8(b))
+func decodeEnvelope(b *[]byte) core.Envelope {
+	msgType := core.MessageType(u8(b))
 	from := uvarint(b)
 	to := uvarint(b)
 
-	var message graft.Message
+	var message core.Message
 	switch msgType {
-	case graft.MsgRequestVote:
+	case core.MsgRequestVote:
 		term := uvarint(b)
 		lastLogIndex := uvarint(b)
 		lastLogTerm := uvarint(b)
-		message = &graft.RequestVote{
-			Term:         graft.Term(term),
-			LastLogIndex: graft.Index(lastLogIndex),
-			LastLogTerm:  graft.Term(lastLogTerm),
+		message = &core.RequestVote{
+			Term:         core.Term(term),
+			LastLogIndex: core.Index(lastLogIndex),
+			LastLogTerm:  core.Term(lastLogTerm),
 		}
 
-	case graft.MsgRequestVoteResponse:
+	case core.MsgRequestVoteResponse:
 		term := uvarint(b)
 		voteGranted := boolean(b)
-		message = &graft.RequestVoteResponse{
-			Term:        graft.Term(term),
+		message = &core.RequestVoteResponse{
+			Term:        core.Term(term),
 			VoteGranted: voteGranted,
 		}
 
-	case graft.MsgPreVote:
+	case core.MsgPreVote:
 		term := uvarint(b)
 		lastLogIndex := uvarint(b)
 		lastLogTerm := uvarint(b)
-		message = &graft.PreVote{
-			Term:         graft.Term(term),
-			LastLogIndex: graft.Index(lastLogIndex),
-			LastLogTerm:  graft.Term(lastLogTerm),
+		message = &core.PreVote{
+			Term:         core.Term(term),
+			LastLogIndex: core.Index(lastLogIndex),
+			LastLogTerm:  core.Term(lastLogTerm),
 		}
 
-	case graft.MsgPreVoteResponse:
+	case core.MsgPreVoteResponse:
 		term := uvarint(b)
 		voteGranted := boolean(b)
-		message = &graft.PreVoteResponse{
-			Term:        graft.Term(term),
+		message = &core.PreVoteResponse{
+			Term:        core.Term(term),
 			VoteGranted: voteGranted,
 		}
 
-	case graft.MsgAppendEntries:
+	case core.MsgAppendEntries:
 		term := uvarint(b)
 		prevLogIndex := uvarint(b)
 		prevLogTerm := uvarint(b)
 		leaderCommit := uvarint(b)
 		entries := decodeEntries(b)
-		message = &graft.AppendEntries{
-			Term:         graft.Term(term),
-			PrevLogIndex: graft.Index(prevLogIndex),
-			PrevLogTerm:  graft.Term(prevLogTerm),
-			LeaderCommit: graft.Index(leaderCommit),
+		message = &core.AppendEntries{
+			Term:         core.Term(term),
+			PrevLogIndex: core.Index(prevLogIndex),
+			PrevLogTerm:  core.Term(prevLogTerm),
+			LeaderCommit: core.Index(leaderCommit),
 			Entries:      entries,
 		}
 
-	case graft.MsgAppendEntriesResponse:
+	case core.MsgAppendEntriesResponse:
 		term := uvarint(b)
 		success := boolean(b)
 		matchIndex := uvarint(b)
 		conflictTerm := uvarint(b)
 		conflictIndex := uvarint(b)
-		message = &graft.AppendEntriesResponse{
-			Term:          graft.Term(term),
+		message = &core.AppendEntriesResponse{
+			Term:          core.Term(term),
 			Success:       success,
-			MatchIndex:    graft.Index(matchIndex),
-			ConflictTerm:  graft.Term(conflictTerm),
-			ConflictIndex: graft.Index(conflictIndex),
+			MatchIndex:    core.Index(matchIndex),
+			ConflictTerm:  core.Term(conflictTerm),
+			ConflictIndex: core.Index(conflictIndex),
 		}
 
-	case graft.MsgTimeoutNow:
+	case core.MsgTimeoutNow:
 		term := uvarint(b)
-		message = &graft.TimeoutNow{Term: graft.Term(term)}
+		message = &core.TimeoutNow{Term: core.Term(term)}
 
-	case graft.MsgInstallSnapshot:
+	case core.MsgInstallSnapshot:
 		term := uvarint(b)
 		leaderID := uvarint(b)
 		lastIncludedIndex := uvarint(b)
 		lastIncludedTerm := uvarint(b)
-		message = &graft.InstallSnapshot{
-			Term:              graft.Term(term),
-			LeaderID:          graft.NodeID(leaderID),
-			LastIncludedIndex: graft.Index(lastIncludedIndex),
-			LastIncludedTerm:  graft.Term(lastIncludedTerm),
+		message = &core.InstallSnapshot{
+			Term:              core.Term(term),
+			LeaderID:          core.NodeID(leaderID),
+			LastIncludedIndex: core.Index(lastIncludedIndex),
+			LastIncludedTerm:  core.Term(lastIncludedTerm),
 		}
 
-	case graft.MsgInstallSnapshotResponse:
+	case core.MsgInstallSnapshotResponse:
 		term := uvarint(b)
 		lastIncludedIndex := uvarint(b)
-		message = &graft.InstallSnapshotResponse{
-			Term:              graft.Term(term),
-			LastIncludedIndex: graft.Index(lastIncludedIndex),
+		message = &core.InstallSnapshotResponse{
+			Term:              core.Term(term),
+			LastIncludedIndex: core.Index(lastIncludedIndex),
 		}
 
 	default: // MsgInvalid or unknown
 		panic(fmt.Sprintf("unknown message type %d", msgType))
 	}
 
-	return graft.Envelope{
+	return core.Envelope{
 		Message: message,
-		From:    graft.NodeID(from),
-		To:      graft.NodeID(to),
+		From:    core.NodeID(from),
+		To:      core.NodeID(to),
 	}
 }

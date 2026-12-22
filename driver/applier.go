@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 // applier is the only user of the state machine. It applies committed batches off the
@@ -12,13 +12,13 @@ import (
 type applier struct {
 	machine StateMachine
 	applyc  <-chan commitBatch
-	applied graft.Index
+	applied core.Index
 }
 
 // commitBatch is committed entries, plus the result channel of those proposed here.
 type commitBatch struct {
-	entries []graft.Entry
-	results map[graft.Index]chan<- []byte // nil when none (always, on followers)
+	entries []core.Entry
+	results map[core.Index]chan<- []byte // nil when none (always, on followers)
 }
 
 // run applies batches in commit order (single goroutine).
@@ -43,7 +43,7 @@ func (a *applier) apply(b commitBatch) error {
 		if e.Index <= a.applied {
 			continue // already applied
 		}
-		if propose, ok := e.Content.(graft.EntryPropose); ok {
+		if propose, ok := e.Content.(core.EntryPropose); ok {
 			data, err := a.machine.Apply(e.Index, propose.Data)
 			if err != nil {
 				return fmt.Errorf("apply %d: %w", e.Index, err)

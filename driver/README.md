@@ -1,6 +1,6 @@
 # Driver
 
-Runs a `graft.Node`: ticks, durable storage, peer messaging and application of committed commands. You provide three adapters; the driver handles the Raft runtime.
+Runs a `core.Node`: ticks, durable storage, peer messaging and application of committed commands. You provide three adapters; the driver handles the Raft runtime.
 
 ## How it works
 

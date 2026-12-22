@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"testing"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 func TestDecodeFrameInvalid(t *testing.T) {
 	t.Parallel()
 
-	valid := encodeEnv(env(&graft.TimeoutNow{Term: 1}))
+	valid := encodeEnv(env(&core.TimeoutNow{Term: 1}))
 	tests := map[string][]byte{
 		"nil":                   nil,
 		"shorter than checksum": {1, 2, 3},

@@ -7,77 +7,77 @@ import (
 	"reflect"
 	"testing"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 // envelopes holds one or more cases per message type; TestEnvelopeCoversEveryType keeps it
 // exhaustive.
-var envelopes = map[string]graft.Envelope{
-	"RequestVote":      env(&graft.RequestVote{Term: 3, LastLogIndex: 7, LastLogTerm: 2}),
-	"RequestVote zero": env(&graft.RequestVote{}),
-	"RequestVoteResponse granted": env(&graft.RequestVoteResponse{
+var envelopes = map[string]core.Envelope{
+	"RequestVote":      env(&core.RequestVote{Term: 3, LastLogIndex: 7, LastLogTerm: 2}),
+	"RequestVote zero": env(&core.RequestVote{}),
+	"RequestVoteResponse granted": env(&core.RequestVoteResponse{
 		Term:        3,
 		VoteGranted: true,
 	}),
-	"RequestVoteResponse denied": env(&graft.RequestVoteResponse{Term: 3}),
-	"PreVote":                    env(&graft.PreVote{Term: 4, LastLogIndex: 7, LastLogTerm: 2}),
-	"PreVoteResponse":            env(&graft.PreVoteResponse{Term: 4, VoteGranted: true}),
-	"AppendEntries heartbeat": env(&graft.AppendEntries{
+	"RequestVoteResponse denied": env(&core.RequestVoteResponse{Term: 3}),
+	"PreVote":                    env(&core.PreVote{Term: 4, LastLogIndex: 7, LastLogTerm: 2}),
+	"PreVoteResponse":            env(&core.PreVoteResponse{Term: 4, VoteGranted: true}),
+	"AppendEntries heartbeat": env(&core.AppendEntries{
 		Term:         5,
 		PrevLogIndex: 9,
 		PrevLogTerm:  4,
 		LeaderCommit: 8,
 	}),
-	"AppendEntries entries": env(&graft.AppendEntries{
+	"AppendEntries entries": env(&core.AppendEntries{
 		Term:         5,
 		PrevLogIndex: 1,
 		PrevLogTerm:  1,
 		LeaderCommit: 1,
-		Entries: []graft.Entry{
-			{Index: 2, Term: 5, Content: graft.EntryNoop{}},
-			{Index: 3, Term: 5, Content: graft.EntryPropose{Data: []byte("x")}},
+		Entries: []core.Entry{
+			{Index: 2, Term: 5, Content: core.EntryNoop{}},
+			{Index: 3, Term: 5, Content: core.EntryPropose{Data: []byte("x")}},
 			{
 				Index:   4,
 				Term:    5,
-				Content: graft.EntryPropose{Data: bytes.Repeat([]byte{0xff}, 1<<16)},
+				Content: core.EntryPropose{Data: bytes.Repeat([]byte{0xff}, 1<<16)},
 			},
 		},
 	}),
-	"AppendEntriesResponse success": env(&graft.AppendEntriesResponse{
+	"AppendEntriesResponse success": env(&core.AppendEntriesResponse{
 		Term:       5,
 		Success:    true,
 		MatchIndex: 4,
 	}),
-	"AppendEntriesResponse conflict": env(&graft.AppendEntriesResponse{
+	"AppendEntriesResponse conflict": env(&core.AppendEntriesResponse{
 		Term:          5,
 		ConflictTerm:  3,
 		ConflictIndex: 2,
 	}),
-	"TimeoutNow": env(&graft.TimeoutNow{Term: 6}),
-	"InstallSnapshot": env(&graft.InstallSnapshot{
+	"TimeoutNow": env(&core.TimeoutNow{Term: 6}),
+	"InstallSnapshot": env(&core.InstallSnapshot{
 		Term:              7,
 		LeaderID:          1,
 		LastIncludedIndex: 42,
 		LastIncludedTerm:  6,
 	}),
-	"InstallSnapshotResponse": env(&graft.InstallSnapshotResponse{Term: 7, LastIncludedIndex: 42}),
+	"InstallSnapshotResponse": env(&core.InstallSnapshotResponse{Term: 7, LastIncludedIndex: 42}),
 	"large values": {
 		From: 1 << 63,
 		To:   1<<64 - 1,
-		Message: &graft.AppendEntries{
+		Message: &core.AppendEntries{
 			Term:         1<<64 - 1,
 			PrevLogIndex: 1 << 62,
 			PrevLogTerm:  1 << 61,
 			LeaderCommit: 1 << 60,
-			Entries: []graft.Entry{
-				{Index: 1<<62 + 1, Term: 1<<64 - 1, Content: graft.EntryNoop{}},
+			Entries: []core.Entry{
+				{Index: 1<<62 + 1, Term: 1<<64 - 1, Content: core.EntryNoop{}},
 			},
 		},
 	},
 }
 
-func env(m graft.Message) graft.Envelope {
-	return graft.Envelope{From: 1, To: 2, Message: m}
+func env(m core.Message) core.Envelope {
+	return core.Envelope{From: 1, To: 2, Message: m}
 }
 
 // Invariant: decode(encode(e)) == e.
@@ -125,11 +125,11 @@ func TestEnvelopeReencode(t *testing.T) {
 func TestEnvelopeCoversEveryType(t *testing.T) {
 	t.Parallel()
 
-	covered := map[graft.MessageType]bool{}
+	covered := map[core.MessageType]bool{}
 	for _, e := range envelopes {
 		covered[e.Message.Type()] = true
 	}
-	for typ := graft.MsgInvalid + 1; typ <= graft.MsgInstallSnapshotResponse; typ++ {
+	for typ := core.MsgInvalid + 1; typ <= core.MsgInstallSnapshotResponse; typ++ {
 		if !covered[typ] {
 			t.Errorf("no round-trip case for message type %d", typ)
 		}
@@ -139,7 +139,7 @@ func TestEnvelopeCoversEveryType(t *testing.T) {
 func TestDecodeEnvelopeInvalid(t *testing.T) {
 	t.Parallel()
 
-	valid := encodeEnv(env(&graft.TimeoutNow{Term: 1}))
+	valid := encodeEnv(env(&core.TimeoutNow{Term: 1}))
 	flipped := bytes.Clone(valid)
 	flipped[1] ^= 0xff
 	header := func(typ uint64) []byte { return append([]byte{kindEnvelope}, raw(typ, 1, 2)...) }
@@ -149,31 +149,31 @@ func TestDecodeEnvelopeInvalid(t *testing.T) {
 	}{
 		"truncated":      {b: valid[:len(valid)-1]},
 		"corrupted byte": {b: flipped},
-		"invalid type":   {b: appendIntegrityChecksum(header(uint64(graft.MsgInvalid)))},
+		"invalid type":   {b: appendIntegrityChecksum(header(uint64(core.MsgInvalid)))},
 		"unknown type": {
 			b: appendIntegrityChecksum(
-				append(header(uint64(graft.MsgInstallSnapshotResponse)+1), 1),
+				append(header(uint64(core.MsgInstallSnapshotResponse)+1), 1),
 			),
 		},
-		"missing body": {b: appendIntegrityChecksum(header(uint64(graft.MsgTimeoutNow)))},
+		"missing body": {b: appendIntegrityChecksum(header(uint64(core.MsgTimeoutNow)))},
 		"invalid bool": {
-			b: appendIntegrityChecksum(append(header(uint64(graft.MsgRequestVoteResponse)), 1, 2)),
+			b: appendIntegrityChecksum(append(header(uint64(core.MsgRequestVoteResponse)), 1, 2)),
 		},
 		"entry count beyond buffer": {
 			b: appendIntegrityChecksum(
-				append(header(uint64(graft.MsgAppendEntries)), raw(1, 1, 1, 1, 1<<40)...),
+				append(header(uint64(core.MsgAppendEntries)), raw(1, 1, 1, 1, 1<<40)...),
 			),
 		},
 		"entry data beyond buffer": {
 			b: appendIntegrityChecksum(
 				append(
-					header(uint64(graft.MsgAppendEntries)),
+					header(uint64(core.MsgAppendEntries)),
 					// term, prev, prevTerm, commit, count, then index, term, type, len 100
-					raw(1, 1, 1, 1, 1, 1, 1, uint64(graft.EntryTypePropose), 100)...),
+					raw(1, 1, 1, 1, 1, 1, 1, uint64(core.EntryTypePropose), 100)...),
 			),
 		},
 		"trailing bytes": {
-			b: appendIntegrityChecksum(append(header(uint64(graft.MsgTimeoutNow)), 1, 0)),
+			b: appendIntegrityChecksum(append(header(uint64(core.MsgTimeoutNow)), 1, 0)),
 		},
 	}
 	for name, tt := range tests {
@@ -191,10 +191,10 @@ func TestDecodeEnvelopeInvalid(t *testing.T) {
 func TestDecodeEnvelopeDoesNotAliasInput(t *testing.T) {
 	t.Parallel()
 
-	b := encodeEnv(env(&graft.AppendEntries{
+	b := encodeEnv(env(&core.AppendEntries{
 		Term: 1,
-		Entries: []graft.Entry{
-			{Index: 1, Term: 1, Content: graft.EntryPropose{Data: []byte("abc")}},
+		Entries: []core.Entry{
+			{Index: 1, Term: 1, Content: core.EntryPropose{Data: []byte("abc")}},
 		},
 	}))
 	e, err := decodeEnv(b)
@@ -202,7 +202,7 @@ func TestDecodeEnvelopeDoesNotAliasInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	clear(b)
-	if got := e.Message.(*graft.AppendEntries).Entries[0].Content.(graft.EntryPropose).Data; string(
+	if got := e.Message.(*core.AppendEntries).Entries[0].Content.(core.EntryPropose).Data; string(
 		got,
 	) != "abc" {
 		t.Fatalf("Data = %q after reusing the input buffer, want %q", got, "abc")
@@ -224,7 +224,7 @@ func TestEncodeEnvelopeNilMessagePanics(t *testing.T) {
 // Invariant on generated messages: every valid envelope decodes, unchanged. Catches a
 // field forgotten, swapped or shifted on either side.
 func FuzzEnvelopeRoundTrip(f *testing.F) {
-	for typ := graft.MsgInvalid + 1; typ <= graft.MsgInstallSnapshotResponse; typ++ {
+	for typ := core.MsgInvalid + 1; typ <= core.MsgInstallSnapshotResponse; typ++ {
 		f.Add(
 			uint8(typ),
 			uint64(1),
@@ -238,11 +238,11 @@ func FuzzEnvelopeRoundTrip(f *testing.F) {
 		)
 	}
 	f.Fuzz(func(t *testing.T, typ uint8, from, to, a, b, c, d uint64, ok bool, data []byte) {
-		m := message(graft.MessageType(typ), a, b, c, d, ok, data)
+		m := message(core.MessageType(typ), a, b, c, d, ok, data)
 		if m == nil {
 			return
 		}
-		want := graft.Envelope{From: graft.NodeID(from), To: graft.NodeID(to), Message: m}
+		want := core.Envelope{From: core.NodeID(from), To: core.NodeID(to), Message: m}
 		got, err := decodeEnv(encodeEnv(want))
 		if err != nil {
 			t.Fatalf("valid %T rejected: %v", m, err)
@@ -276,62 +276,62 @@ func FuzzDecodeEnvelope(f *testing.F) {
 }
 
 // message builds a message of type typ from fuzzed values, nil for an unknown type.
-func message(typ graft.MessageType, a, b, c, d uint64, ok bool, data []byte) graft.Message {
+func message(typ core.MessageType, a, b, c, d uint64, ok bool, data []byte) core.Message {
 	switch typ {
-	case graft.MsgRequestVote:
-		return &graft.RequestVote{
-			Term:         graft.Term(a),
-			LastLogIndex: graft.Index(b),
-			LastLogTerm:  graft.Term(c),
+	case core.MsgRequestVote:
+		return &core.RequestVote{
+			Term:         core.Term(a),
+			LastLogIndex: core.Index(b),
+			LastLogTerm:  core.Term(c),
 		}
-	case graft.MsgRequestVoteResponse:
-		return &graft.RequestVoteResponse{Term: graft.Term(a), VoteGranted: ok}
-	case graft.MsgPreVote:
-		return &graft.PreVote{
-			Term:         graft.Term(a),
-			LastLogIndex: graft.Index(b),
-			LastLogTerm:  graft.Term(c),
+	case core.MsgRequestVoteResponse:
+		return &core.RequestVoteResponse{Term: core.Term(a), VoteGranted: ok}
+	case core.MsgPreVote:
+		return &core.PreVote{
+			Term:         core.Term(a),
+			LastLogIndex: core.Index(b),
+			LastLogTerm:  core.Term(c),
 		}
-	case graft.MsgPreVoteResponse:
-		return &graft.PreVoteResponse{Term: graft.Term(a), VoteGranted: ok}
-	case graft.MsgAppendEntries:
-		m := &graft.AppendEntries{
-			Term:         graft.Term(a),
-			PrevLogIndex: graft.Index(b),
-			PrevLogTerm:  graft.Term(c),
-			LeaderCommit: graft.Index(d),
+	case core.MsgPreVoteResponse:
+		return &core.PreVoteResponse{Term: core.Term(a), VoteGranted: ok}
+	case core.MsgAppendEntries:
+		m := &core.AppendEntries{
+			Term:         core.Term(a),
+			PrevLogIndex: core.Index(b),
+			PrevLogTerm:  core.Term(c),
+			LeaderCommit: core.Index(d),
 		}
 		if ok {
-			m.Entries = []graft.Entry{
+			m.Entries = []core.Entry{
 				{
-					Index:   graft.Index(b + 1),
-					Term:    graft.Term(a),
-					Content: graft.EntryPropose{Data: data},
+					Index:   core.Index(b + 1),
+					Term:    core.Term(a),
+					Content: core.EntryPropose{Data: data},
 				},
 			}
 		}
 		return m
-	case graft.MsgAppendEntriesResponse:
-		return &graft.AppendEntriesResponse{
-			Term:          graft.Term(a),
+	case core.MsgAppendEntriesResponse:
+		return &core.AppendEntriesResponse{
+			Term:          core.Term(a),
 			Success:       ok,
-			MatchIndex:    graft.Index(b),
-			ConflictTerm:  graft.Term(c),
-			ConflictIndex: graft.Index(d),
+			MatchIndex:    core.Index(b),
+			ConflictTerm:  core.Term(c),
+			ConflictIndex: core.Index(d),
 		}
-	case graft.MsgTimeoutNow:
-		return &graft.TimeoutNow{Term: graft.Term(a)}
-	case graft.MsgInstallSnapshot:
-		return &graft.InstallSnapshot{
-			Term:              graft.Term(a),
-			LeaderID:          graft.NodeID(b),
-			LastIncludedIndex: graft.Index(c),
-			LastIncludedTerm:  graft.Term(d),
+	case core.MsgTimeoutNow:
+		return &core.TimeoutNow{Term: core.Term(a)}
+	case core.MsgInstallSnapshot:
+		return &core.InstallSnapshot{
+			Term:              core.Term(a),
+			LeaderID:          core.NodeID(b),
+			LastIncludedIndex: core.Index(c),
+			LastIncludedTerm:  core.Term(d),
 		}
-	case graft.MsgInstallSnapshotResponse:
-		return &graft.InstallSnapshotResponse{
-			Term:              graft.Term(a),
-			LastIncludedIndex: graft.Index(b),
+	case core.MsgInstallSnapshotResponse:
+		return &core.InstallSnapshotResponse{
+			Term:              core.Term(a),
+			LastIncludedIndex: core.Index(b),
 		}
 	default:
 		return nil
@@ -348,16 +348,16 @@ func raw(vs ...uint64) []byte {
 }
 
 // normalize maps empty Entries and Data to nil, so nil and empty compare equal.
-func normalize(e graft.Envelope) graft.Envelope {
-	ae, ok := e.Message.(*graft.AppendEntries)
+func normalize(e core.Envelope) core.Envelope {
+	ae, ok := e.Message.(*core.AppendEntries)
 	if !ok {
 		return e
 	}
 	c := *ae
 	c.Entries = nil
 	for _, x := range ae.Entries {
-		if p, ok := x.Content.(graft.EntryPropose); ok && len(p.Data) == 0 {
-			x.Content = graft.EntryPropose{}
+		if p, ok := x.Content.(core.EntryPropose); ok && len(p.Data) == 0 {
+			x.Content = core.EntryPropose{}
 		}
 		c.Entries = append(c.Entries, x)
 	}
@@ -366,16 +366,16 @@ func normalize(e graft.Envelope) graft.Envelope {
 }
 
 // encodeEnv and decodeEnv wrap an envelope in a Frame.
-func encodeEnv(e graft.Envelope) []byte { return EncodeFrame(&Envelope{Envelope: e}) }
+func encodeEnv(e core.Envelope) []byte { return EncodeFrame(&Envelope{Envelope: e}) }
 
-func decodeEnv(b []byte) (graft.Envelope, error) {
+func decodeEnv(b []byte) (core.Envelope, error) {
 	f, err := DecodeFrame(b)
 	if err != nil {
-		return graft.Envelope{}, err
+		return core.Envelope{}, err
 	}
 	ef, ok := f.(*Envelope)
 	if !ok {
-		return graft.Envelope{}, fmt.Errorf("decoded %T, want an envelope", f)
+		return core.Envelope{}, fmt.Errorf("decoded %T, want an envelope", f)
 	}
 	return ef.Envelope, nil
 }

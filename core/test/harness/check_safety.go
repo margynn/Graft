@@ -4,25 +4,25 @@ import (
 	"fmt"
 	"reflect"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 // checkCommit checks a Commit (Figure 2): commitIndex only increases (Commit is emitted
 // only when it advances) and stays within the persisted log. Then State Machine Safety
 // (Figure 3): every newly committed entry matches the one already committed at the same
 // index, by any node.
-func (c *C) checkCommit(node *member, index graft.Index) error {
+func (c *C) checkCommit(node *member, index core.Index) error {
 	if index <= node.commit {
 		return fmt.Errorf("commit does not advance: %d -> %d", node.commit, index)
 	}
 
-	if index > graft.Index(len(node.disk.state.Entries)) {
+	if index > core.Index(len(node.disk.state.Entries)) {
 		return fmt.Errorf("commit %d beyond disk log end %d", index, len(node.disk.state.Entries))
 	}
 
 	for i := node.commit + 1; i <= index; i++ {
 		e := node.disk.state.Entries[i-1]
-		if i > graft.Index(len(c.committed)) {
+		if i > core.Index(len(c.committed)) {
 			c.committed = append(c.committed, e) // first commit of this index
 			continue
 		}
@@ -36,7 +36,7 @@ func (c *C) checkCommit(node *member, index graft.Index) error {
 
 // checkCommitEntries checks Commit.Entries is exactly the disk log in (from, Index]:
 // from is the previous commit, or the snapshot when it skipped ahead (installed).
-func checkCommitEntries(m *member, cm *graft.Commit) error {
+func checkCommitEntries(m *member, cm *core.Commit) error {
 	from := max(m.commit, m.disk.state.SnapshotIndex)
 	want := m.disk.state.Entries[from:cm.Index]
 	if len(cm.Entries) != len(want) {
@@ -59,9 +59,9 @@ func checkCommitEntries(m *member, cm *graft.Commit) error {
 // checkLeader checks a node that is leader after its Step: it voted for itself, it is the
 // only leader of its term (Election Safety) and, newly elected, it holds every committed
 // entry (Leader Completeness).
-func (c *C) checkLeader(id graft.NodeID, wasLeader bool) error {
+func (c *C) checkLeader(id core.NodeID, wasLeader bool) error {
 	node := c.nodes[id]
-	if node.raft.Status().Role != graft.RoleLeader {
+	if node.raft.Status().Role != core.RoleLeader {
 		return nil
 	}
 
@@ -121,7 +121,7 @@ func (c *C) checkLogMatching() error {
 	return nil
 }
 
-func sameEntry(a, b graft.Entry) bool {
+func sameEntry(a, b core.Entry) bool {
 	return a.Index == b.Index &&
 		a.Term == b.Term &&
 		reflect.DeepEqual(a.Content, b.Content)

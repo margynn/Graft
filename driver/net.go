@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"time"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 	"github.com/margynn/graft/driver/internal/codec"
 )
 
@@ -23,11 +23,11 @@ type sender struct {
 // deliver sends env, bounded by timeout. A failure is dropped: Raft resends.
 func (s *sender) deliver(
 	ctx context.Context,
-	env graft.Envelope,
+	env core.Envelope,
 	snap *Snapshot,
 ) {
 	var err error
-	if m, ok := env.Message.(*graft.InstallSnapshot); ok {
+	if m, ok := env.Message.(*core.InstallSnapshot); ok {
 		err = s.sendSnapshot(ctx, env.To, *m, snap)
 	} else {
 		err = s.sendFrame(ctx, env.To, &codec.Envelope{
@@ -42,7 +42,7 @@ func (s *sender) deliver(
 	}
 }
 
-func (s *sender) sendFrame(ctx context.Context, to graft.NodeID, frame codec.Frame) error {
+func (s *sender) sendFrame(ctx context.Context, to core.NodeID, frame codec.Frame) error {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	return s.transport.Send(ctx, to, codec.EncodeFrame(frame))
@@ -51,8 +51,8 @@ func (s *sender) sendFrame(ctx context.Context, to graft.NodeID, frame codec.Fra
 // sendSnapshot streams the state machine as chunks with the supplied metadata.
 func (s *sender) sendSnapshot(
 	ctx context.Context,
-	to graft.NodeID,
-	msg graft.InstallSnapshot,
+	to core.NodeID,
+	msg core.InstallSnapshot,
 	snap *Snapshot,
 ) error {
 	if snap == nil {

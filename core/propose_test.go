@@ -1,4 +1,4 @@
-package graft
+package core
 
 import (
 	"bytes"

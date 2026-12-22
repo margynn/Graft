@@ -1,4 +1,4 @@
-package graft
+package core
 
 // preCampaign polls peers before a real election (thesis §9.6). Triggered when the
 // election timer expires: become pre-candidate (term and vote unchanged, nothing to

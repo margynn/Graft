@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 	"github.com/margynn/graft/driver"
 )
 
@@ -22,26 +22,26 @@ var errNodeDown = errors.New("node down")
 // Kill/Restart; only its driver changes.
 type cluster struct {
 	dir       string
-	peers     []graft.NodeID // sorted
+	peers     []core.NodeID // sorted
 	transport *transport
 	servers   []*http.Server
 	served    sync.WaitGroup
 
 	mu      sync.Mutex
-	drivers map[graft.NodeID]*driver.D // nil while down
+	drivers map[core.NodeID]*driver.D // nil while down
 }
 
 // Layout: <dir>/<id>/log/ holds the journal, <dir>/<id>/fsm.json the state machine.
-func (c *cluster) logDir(id graft.NodeID) string {
+func (c *cluster) logDir(id core.NodeID) string {
 	return filepath.Join(c.dir, strconv.FormatUint(uint64(id), 10), "log")
 }
 
-func (c *cluster) fsmPath(id graft.NodeID) string {
+func (c *cluster) fsmPath(id core.NodeID) string {
 	return filepath.Join(c.dir, strconv.FormatUint(uint64(id), 10), "fsm.json")
 }
 
 // newCluster starts peers, with every node file under dir.
-func newCluster(dir string, peers []graft.NodeID) (*cluster, error) {
+func newCluster(dir string, peers []core.NodeID) (*cluster, error) {
 	t, err := newTransport(peers)
 	if err != nil {
 		return nil, err
@@ -53,7 +53,7 @@ func newCluster(dir string, peers []graft.NodeID) (*cluster, error) {
 		servers:   nil,
 		served:    sync.WaitGroup{},
 		mu:        sync.Mutex{},
-		drivers:   map[graft.NodeID]*driver.D{},
+		drivers:   map[core.NodeID]*driver.D{},
 	}
 	for _, id := range c.peers {
 		srv, ln, err := t.server(id, func() *driver.D { return c.driver(id) })
@@ -91,7 +91,7 @@ func (c *cluster) Close() error {
 }
 
 // Kill stops node id; its files are kept for Restart.
-func (c *cluster) Kill(id graft.NodeID) error {
+func (c *cluster) Kill(id core.NodeID) error {
 	c.mu.Lock()
 	d := c.drivers[id]
 	delete(c.drivers, id)
@@ -103,7 +103,7 @@ func (c *cluster) Kill(id graft.NodeID) error {
 }
 
 // Restart starts node id from its files. No-op if it is up.
-func (c *cluster) Restart(id graft.NodeID) error {
+func (c *cluster) Restart(id core.NodeID) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.drivers[id] != nil {
@@ -127,21 +127,21 @@ func (c *cluster) Restart(id graft.NodeID) error {
 }
 
 // Status returns node id's status; false if it is down.
-func (c *cluster) Status(id graft.NodeID) (graft.Status, bool) {
+func (c *cluster) Status(id core.NodeID) (core.Status, bool) {
 	d := c.driver(id)
 	if d == nil {
-		var none graft.Status
+		var none core.Status
 		return none, false
 	}
 	return d.Status(), true
 }
 
-// Leader returns the running node that leads in the highest term (graft.None if none).
+// Leader returns the running node that leads in the highest term (core.None if none).
 // A partitioned old leader may still claim a lower term: the highest one wins.
-func (c *cluster) Leader() graft.NodeID {
-	leader, term := graft.None, graft.Term(0)
+func (c *cluster) Leader() core.NodeID {
+	leader, term := core.None, core.Term(0)
 	for _, id := range c.peers {
-		if s, ok := c.Status(id); ok && s.Role == graft.RoleLeader && s.Term >= term {
+		if s, ok := c.Status(id); ok && s.Role == core.RoleLeader && s.Term >= term {
 			leader, term = id, s.Term
 		}
 	}
@@ -153,7 +153,7 @@ func (c *cluster) Leader() graft.NodeID {
 func (c *cluster) Execute(ctx context.Context, cmd []byte) ([]byte, error) {
 	target := c.Leader()
 	for i := 0; ; i++ {
-		if target == graft.None {
+		if target == core.None {
 			target = c.peers[i%len(c.peers)] // leader unknown: try the next node
 		}
 		out, err := c.ExecuteOn(ctx, target, cmd)
@@ -161,7 +161,7 @@ func (c *cluster) Execute(ctx context.Context, cmd []byte) ([]byte, error) {
 		switch {
 		case err == nil:
 			return out, nil
-		case errors.As(err, &nl) && nl.Leader != graft.None && nl.Leader != target:
+		case errors.As(err, &nl) && nl.Leader != core.None && nl.Leader != target:
 			target = nl.Leader // redirect now
 			continue
 		case errors.As(err, &nl), errors.Is(err, driver.ErrProposalLost),
@@ -179,7 +179,7 @@ func (c *cluster) Execute(ctx context.Context, cmd []byte) ([]byte, error) {
 }
 
 // ExecuteOn runs cmd on node id, without redirection.
-func (c *cluster) ExecuteOn(ctx context.Context, id graft.NodeID, cmd []byte) ([]byte, error) {
+func (c *cluster) ExecuteOn(ctx context.Context, id core.NodeID, cmd []byte) ([]byte, error) {
 	d := c.driver(id)
 	if d == nil {
 		return nil, fmt.Errorf("node %d: %w", id, errNodeDown)
@@ -188,12 +188,12 @@ func (c *cluster) ExecuteOn(ctx context.Context, id graft.NodeID, cmd []byte) ([
 }
 
 // Transfer asks the leader to hand over to to, then waits until to leads or ctx is done.
-func (c *cluster) Transfer(ctx context.Context, to graft.NodeID) error {
+func (c *cluster) Transfer(ctx context.Context, to core.NodeID) error {
 	for {
 		if c.Leader() == to {
 			return nil
 		}
-		if from := c.Leader(); from != graft.None {
+		if from := c.Leader(); from != core.None {
 			if d := c.driver(from); d != nil {
 				if err := d.Transfer(ctx, to); err != nil {
 					return err
@@ -209,12 +209,12 @@ func (c *cluster) Transfer(ctx context.Context, to graft.NodeID) error {
 }
 
 // Data reads node id's state machine from disk (works while it is down).
-func (c *cluster) Data(id graft.NodeID) (*stateMachine, error) {
+func (c *cluster) Data(id core.NodeID) (*stateMachine, error) {
 	return newStateMachine(c.fsmPath(id))
 }
 
 // Segments reads node id's journal segments from disk, in order (works while it is down).
-func (c *cluster) Segments(ctx context.Context, id graft.NodeID) ([]graft.Persist, error) {
+func (c *cluster) Segments(ctx context.Context, id core.NodeID) ([]core.Persist, error) {
 	store, err := newStore(c.logDir(id))
 	if err != nil {
 		return nil, err
@@ -224,7 +224,7 @@ func (c *cluster) Segments(ctx context.Context, id graft.NodeID) ([]graft.Persis
 		return nil, err
 	}
 	slices.Sort(keys) // fixed-width hex: lexical = numeric
-	segs := make([]graft.Persist, 0, len(keys))
+	segs := make([]core.Persist, 0, len(keys))
 	for _, key := range keys {
 		b, err := store.Get(ctx, key)
 		if err != nil {
@@ -239,7 +239,7 @@ func (c *cluster) Segments(ctx context.Context, id graft.NodeID) ([]graft.Persis
 	return segs, nil
 }
 
-func (c *cluster) driver(id graft.NodeID) *driver.D {
+func (c *cluster) driver(id core.NodeID) *driver.D {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.drivers[id]

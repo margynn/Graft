@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 var (
@@ -17,9 +17,9 @@ var (
 )
 
 // NotLeaderError rejects a proposal to a node that does not lead. Leader is a hint
-// (graft.None if unknown). The command was never applied: safe to retry there.
+// (core.None if unknown). The command was never applied: safe to retry there.
 type NotLeaderError struct {
-	Leader graft.NodeID
+	Leader core.NodeID
 }
 
 func (e *NotLeaderError) Error() string {

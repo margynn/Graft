@@ -7,28 +7,28 @@ import (
 	"sync/atomic"
 	"time"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 // loop is the only owner of the Node: Driver holds no reference to it, so nothing else
 // can step it. It gets only what it uses.
 type loop struct {
-	node    *graft.Node
+	node    *core.Node
 	journal *journal
-	status  *atomic.Pointer[graft.Status] // read by D.Status
+	status  *atomic.Pointer[core.Status] // read by D.Status
 	tick    time.Duration
 
-	reqc       <-chan graft.Input
+	reqc       <-chan core.Input
 	proposec   <-chan proposal
 	applyc     chan<- commitBatch
 	compaction compaction
 
 	nextID   uint64
-	inflight map[uint64]proposal    // waiting for ProposalResult, by ID
-	pending  map[graft.Index]waiter // accepted, waiting for Commit, by index
+	inflight map[uint64]proposal   // waiting for ProposalResult, by ID
+	pending  map[core.Index]waiter // accepted, waiting for Commit, by index
 
 	sender  sender
-	sending map[graft.NodeID]chan struct{}    // per-peer semaphore, created on first send
+	sending map[core.NodeID]chan struct{}     // per-peer semaphore, created on first send
 	spawn   func(func(context.Context) error) // the driver's: tracked by its WaitGroup
 }
 
@@ -40,7 +40,7 @@ type compaction struct {
 }
 
 type waiter struct {
-	term   graft.Term
+	term   core.Term
 	result chan<- []byte
 }
 
@@ -50,20 +50,20 @@ func (l *loop) run(ctx context.Context) error {
 	ticker := time.NewTicker(l.tick)
 	defer ticker.Stop()
 
-	batch := make([]graft.Input, 0, maxBatchSize)
+	batch := make([]core.Input, 0, maxBatchSize)
 	for {
 		// Block for the first input: an empty loop would spin.
-		var in graft.Input
+		var in core.Input
 		select {
 		case <-ticker.C:
-			in = &graft.Tick{}
+			in = &core.Tick{}
 		case req := <-l.reqc:
 			in = req
 		case p := <-l.proposec:
 			in = l.propose(p)
 		case snap := <-l.compaction.ready:
 			l.compaction.current = snap
-			in = &graft.Compact{Index: snap.Index}
+			in = &core.Compact{Index: snap.Index}
 		case <-ctx.Done():
 			return nil
 		}
@@ -74,7 +74,7 @@ func (l *loop) run(ctx context.Context) error {
 		for len(batch) < maxBatchSize {
 			select {
 			case <-ticker.C:
-				batch = append(batch, &graft.Tick{})
+				batch = append(batch, &core.Tick{})
 			case input := <-l.reqc:
 				batch = append(batch, input)
 			case p := <-l.proposec:
@@ -88,36 +88,36 @@ func (l *loop) run(ctx context.Context) error {
 			return err
 		}
 
-		if _, ok := in.(*graft.Compact); ok {
+		if _, ok := in.(*core.Compact); ok {
 			l.compaction.running = false
 		}
 	}
 }
 
 // propose registers p's reply and returns its input.
-func (l *loop) propose(p proposal) graft.Input {
+func (l *loop) propose(p proposal) core.Input {
 	l.nextID++
 	l.inflight[l.nextID] = p
-	return &graft.Propose{ID: l.nextID, Data: p.data}
+	return &core.Propose{ID: l.nextID, Data: p.data}
 }
 
 // step steps the Node over inputs, makes their state durable with one write, then
 // performs the other outputs. Nothing leaves the loop before the write: a Send or a
 // result must never expose state that is not durable. Only a journal error is returned.
-func (l *loop) step(ctx context.Context, inputs []graft.Input) error {
+func (l *loop) step(ctx context.Context, inputs []core.Input) error {
 	var (
-		persist   graft.Persist
+		persist   core.Persist
 		persisted bool
-		outputs   []graft.Output // Send, ProposalResult
-		commits   []*graft.Commit
+		outputs   []core.Output // Send, ProposalResult
+		commits   []*core.Commit
 	)
 	for _, in := range inputs {
 		for _, out := range l.node.Step(in) {
 			switch o := out.(type) {
-			case *graft.Persist:
+			case *core.Persist:
 				mergePersist(&persist, *o)
 				persisted = true
-			case *graft.Commit:
+			case *core.Commit:
 				commits = append(commits, o)
 			default:
 				outputs = append(outputs, o)
@@ -144,9 +144,9 @@ func (l *loop) step(ctx context.Context, inputs []graft.Input) error {
 	// send and proposal results
 	for _, out := range outputs {
 		switch o := out.(type) {
-		case *graft.Send:
+		case *core.Send:
 			l.onSend(o.Envelope)
-		case *graft.ProposalResult:
+		case *core.ProposalResult:
 			l.onProposalResult(o)
 		default:
 			continue
@@ -163,7 +163,7 @@ func (l *loop) step(ctx context.Context, inputs []graft.Input) error {
 
 // mergePersist folds p into acc, as if both were written in order: the last Term and
 // VotedFor win, and p's entries replace acc's suffix from their first index on.
-func mergePersist(acc *graft.Persist, p graft.Persist) {
+func mergePersist(acc *core.Persist, p core.Persist) {
 	acc.Term, acc.VotedFor = p.Term, p.VotedFor
 	if p.SnapshotIndex > acc.SnapshotIndex { // base: replaces the whole log
 		acc.SnapshotIndex, acc.SnapshotTerm = p.SnapshotIndex, p.SnapshotTerm
@@ -184,7 +184,7 @@ func mergePersist(acc *graft.Persist, p graft.Persist) {
 
 // onSend delivers env in the background, at most maxInflight Sends per peer: a slow
 // peer drops its own envelopes, never blocks the loop or other peers.
-func (l *loop) onSend(env graft.Envelope) {
+func (l *loop) onSend(env core.Envelope) {
 	sem, ok := l.sending[env.To]
 	if !ok {
 		sem = make(chan struct{}, maxInflight)
@@ -204,7 +204,7 @@ func (l *loop) onSend(env graft.Envelope) {
 	}
 }
 
-func (l *loop) onCommit(ctx context.Context, entries []graft.Entry) {
+func (l *loop) onCommit(ctx context.Context, entries []core.Entry) {
 	b := commitBatch{
 		entries: entries,
 		results: nil,
@@ -220,7 +220,7 @@ func (l *loop) onCommit(ctx context.Context, entries []graft.Entry) {
 			continue
 		}
 		if b.results == nil { // create once
-			b.results = make(map[graft.Index]chan<- []byte)
+			b.results = make(map[core.Index]chan<- []byte)
 		}
 		b.results[e.Index] = wait.result
 	}
@@ -231,7 +231,7 @@ func (l *loop) onCommit(ctx context.Context, entries []graft.Entry) {
 	}
 }
 
-func (l *loop) onProposalResult(p *graft.ProposalResult) {
+func (l *loop) onProposalResult(p *core.ProposalResult) {
 	prop, ok := l.inflight[p.ID]
 	if !ok {
 		return

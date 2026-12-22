@@ -3,12 +3,12 @@ package codec
 import (
 	"encoding/binary"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 // Chunk carries Data at Offset of Snapshot.
 type Chunk struct {
-	Snapshot graft.InstallSnapshot
+	Snapshot core.InstallSnapshot
 	Offset   uint64
 	Data     []byte
 	Done     bool
@@ -37,11 +37,11 @@ func appendChunk(b []byte, c *Chunk) []byte {
 // decodeChunk decodes a chunk (see appendChunk) and advances b past it. It panics on
 // invalid input.
 func decodeChunk(b *[]byte) *Chunk {
-	snapshot := graft.InstallSnapshot{
-		Term:              graft.Term(uvarint(b)),
-		LeaderID:          graft.NodeID(uvarint(b)),
-		LastIncludedIndex: graft.Index(uvarint(b)),
-		LastIncludedTerm:  graft.Term(uvarint(b)),
+	snapshot := core.InstallSnapshot{
+		Term:              core.Term(uvarint(b)),
+		LeaderID:          core.NodeID(uvarint(b)),
+		LastIncludedIndex: core.Index(uvarint(b)),
+		LastIncludedTerm:  core.Term(uvarint(b)),
 	}
 	offset := uvarint(b)
 	data := blob(b)
@@ -52,9 +52,9 @@ func decodeChunk(b *[]byte) *Chunk {
 // Ack tells the leader the follower holds every byte below Offset of the
 // snapshot at Index, sent in Term.
 type Ack struct {
-	Term   graft.Term  // leader's term: tells two transfers at the same Index apart
-	Index  graft.Index // snapshot being transferred
-	Offset uint64      // next expected byte
+	Term   core.Term  // leader's term: tells two transfers at the same Index apart
+	Index  core.Index // snapshot being transferred
+	Offset uint64     // next expected byte
 }
 
 // appendAck appends a, without checksum.
@@ -75,5 +75,5 @@ func decodeAck(b *[]byte) *Ack {
 	term := uvarint(b)
 	index := uvarint(b)
 	offset := uvarint(b)
-	return &Ack{Term: graft.Term(term), Index: graft.Index(index), Offset: offset}
+	return &Ack{Term: core.Term(term), Index: core.Index(index), Offset: offset}
 }

@@ -1,4 +1,4 @@
-package graft
+package core
 
 // Inputs and outputs of Step. The node never performs I/O itself: the caller feeds
 // Inputs and performs the returned Outputs.

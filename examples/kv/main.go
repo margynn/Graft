@@ -4,11 +4,11 @@ import (
 	"log"
 	"os"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 func main() {
-	c, err := newCluster("data", []graft.NodeID{1, 2, 3})
+	c, err := newCluster("data", []core.NodeID{1, 2, 3})
 	if err != nil {
 		log.Fatal(err)
 	}

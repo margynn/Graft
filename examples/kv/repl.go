@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 // handler runs one command; args are the words after its name.
@@ -91,7 +91,7 @@ func (r *repl) exec(words []string) error {
 // --- combinators ---
 
 // onNode adapts fn to "<cmd> <id>".
-func (r *repl) onNode(fn func(graft.NodeID) error) handler {
+func (r *repl) onNode(fn func(core.NodeID) error) handler {
 	return func(_ context.Context, args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: <cmd> <id>")
@@ -105,7 +105,7 @@ func (r *repl) onNode(fn func(graft.NodeID) error) handler {
 }
 
 // forAll runs fn on every node.
-func (r *repl) forAll(fn func(graft.NodeID) error) handler {
+func (r *repl) forAll(fn func(core.NodeID) error) handler {
 	return func(context.Context, []string) error {
 		var errs []error
 		for _, id := range r.c.peers {
@@ -115,20 +115,20 @@ func (r *repl) forAll(fn func(graft.NodeID) error) handler {
 	}
 }
 
-func parseID(s string) (graft.NodeID, error) {
+func parseID(s string) (core.NodeID, error) {
 	id, err := strconv.ParseUint(s, 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("invalid node id %q: %w", s, err)
 	}
-	return graft.NodeID(id), nil
+	return core.NodeID(id), nil
 }
 
 // nodeOr parses args[i] as a node id, defaulting to the leader.
-func (r *repl) nodeOr(args []string, i int) (graft.NodeID, error) {
+func (r *repl) nodeOr(args []string, i int) (core.NodeID, error) {
 	if i < len(args) {
 		return parseID(args[i])
 	}
-	if id := r.c.Leader(); id != graft.None {
+	if id := r.c.Leader(); id != core.None {
 		return id, nil
 	}
 	return 0, errors.New("no leader: pass a node id")
@@ -198,7 +198,7 @@ func (r *repl) kvList(_ context.Context, args []string) error {
 
 // --- node ---
 
-func (r *repl) printStatus(id graft.NodeID) error {
+func (r *repl) printStatus(id core.NodeID) error {
 	if s, up := r.c.Status(id); up {
 		fmt.Fprintf(r.out, "%+v\n", s)
 	} else {
@@ -207,7 +207,7 @@ func (r *repl) printStatus(id graft.NodeID) error {
 	return nil
 }
 
-func (r *repl) printData(id graft.NodeID) error {
+func (r *repl) printData(id core.NodeID) error {
 	s, err := r.c.Data(id)
 	if err != nil {
 		return err
@@ -221,7 +221,7 @@ func (r *repl) printData(id graft.NodeID) error {
 
 // nodeLog: node log <id>.
 func (r *repl) nodeLog(ctx context.Context, args []string) error {
-	return r.onNode(func(id graft.NodeID) error {
+	return r.onNode(func(id core.NodeID) error {
 		segs, err := r.c.Segments(ctx, id)
 		for i, seg := range segs {
 			fmt.Fprintf(r.out, "#%d term=%d voted=%d", i, seg.Term, seg.VotedFor)
@@ -235,9 +235,9 @@ func (r *repl) nodeLog(ctx context.Context, args []string) error {
 }
 
 // entryString shows a proposed command decoded; the core only knows its size.
-func entryString(e graft.Entry) string {
+func entryString(e core.Entry) string {
 	var cmd command
-	if p, ok := e.Content.(graft.EntryPropose); ok && json.Unmarshal(p.Data, &cmd) == nil {
+	if p, ok := e.Content.(core.EntryPropose); ok && json.Unmarshal(p.Data, &cmd) == nil {
 		return fmt.Sprintf("%d@%d %s %s=%q", e.Index, e.Term, cmd.Op, cmd.Key, cmd.Value)
 	}
 	return e.String()
@@ -247,7 +247,7 @@ func entryString(e graft.Entry) string {
 
 // clusterLeader: cluster leader.
 func (r *repl) clusterLeader(context.Context, []string) error {
-	fmt.Fprintln(r.out, r.c.Leader()) // graft.None if no leader
+	fmt.Fprintln(r.out, r.c.Leader()) // core.None if no leader
 	return nil
 }
 

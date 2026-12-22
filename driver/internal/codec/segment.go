@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 // EncodeSegment encodes p for Storage.Put.
-func EncodeSegment(p graft.Persist) []byte {
+func EncodeSegment(p core.Persist) []byte {
 	// Wire format:
 	//
 	//   segment = term:uvarint
@@ -30,7 +30,7 @@ func EncodeSegment(p graft.Persist) []byte {
 }
 
 // DecodeSegment decodes a value produced by EncodeSegment.
-func DecodeSegment(b []byte) (_ graft.Persist, err error) {
+func DecodeSegment(b []byte) (_ core.Persist, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("decode segment: %v", r)
@@ -43,13 +43,13 @@ func DecodeSegment(b []byte) (_ graft.Persist, err error) {
 	snapshotTerm := uvarint(&b)
 	entries := decodeEntries(&b)
 	if len(b) != 0 {
-		return graft.Persist{}, errors.New("trailing bytes")
+		return core.Persist{}, errors.New("trailing bytes")
 	}
-	return graft.Persist{
-		Term:          graft.Term(term),
-		VotedFor:      graft.NodeID(votedFor),
-		SnapshotIndex: graft.Index(snapshotIndex),
-		SnapshotTerm:  graft.Term(snapshotTerm),
+	return core.Persist{
+		Term:          core.Term(term),
+		VotedFor:      core.NodeID(votedFor),
+		SnapshotIndex: core.Index(snapshotIndex),
+		SnapshotTerm:  core.Term(snapshotTerm),
 		Entries:       entries,
 	}, nil
 }

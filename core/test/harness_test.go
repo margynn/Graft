@@ -5,7 +5,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 	"github.com/margynn/graft/core/test/harness"
 )
 
@@ -64,7 +64,7 @@ func FuzzHarness(f *testing.F) {
 
 		ids := c.IDs()
 
-		for tick := range 30 * graft.ElectionTicks {
+		for tick := range 30 * core.ElectionTicks {
 			if err := c.Tick(); err != nil {
 				t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
 			}
@@ -86,7 +86,7 @@ func FuzzHarness(f *testing.F) {
 			}
 		}
 
-		var term graft.Term
+		var term core.Term
 		for _, id := range ids {
 			term = max(term, c.Term(id))
 		}

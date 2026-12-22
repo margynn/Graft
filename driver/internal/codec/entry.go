@@ -4,11 +4,11 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 )
 
 // appendEntries appends entries, count-prefixed.
-func appendEntries(b []byte, entries []graft.Entry) []byte {
+func appendEntries(b []byte, entries []core.Entry) []byte {
 	// Wire format:
 	//
 	//   entries = count:uvarint
@@ -22,12 +22,12 @@ func appendEntries(b []byte, entries []graft.Entry) []byte {
 
 // decodeEntries decodes entries (see appendEntries) and advances b past them. It panics
 // on invalid input.
-func decodeEntries(b *[]byte) []graft.Entry {
+func decodeEntries(b *[]byte) []core.Entry {
 	n := uvarint(b)
 	if n > uint64(len(*b))/3 { // prevent large allocations
 		panic("invalid entry count")
 	}
-	entries := make([]graft.Entry, 0, n)
+	entries := make([]core.Entry, 0, n)
 	for range n {
 		entries = append(entries, decodeEntry(b))
 	}
@@ -35,7 +35,7 @@ func decodeEntries(b *[]byte) []graft.Entry {
 }
 
 // appendEntry appends entry.
-func appendEntry(b []byte, entry graft.Entry) []byte {
+func appendEntry(b []byte, entry core.Entry) []byte {
 	// Wire format:
 	//
 	//   entry   = index:uvarint
@@ -59,8 +59,8 @@ func appendEntry(b []byte, entry graft.Entry) []byte {
 	b = append(b, byte(entry.Content.Type()))
 
 	switch e := entry.Content.(type) {
-	case graft.EntryNoop, graft.EntryMembership: // no body
-	case graft.EntryPropose:
+	case core.EntryNoop, core.EntryMembership: // no body
+	case core.EntryPropose:
 		b = appendBlob(b, e.Data)
 	}
 	return b
@@ -68,25 +68,25 @@ func appendEntry(b []byte, entry graft.Entry) []byte {
 
 // decodeEntry decodes an entry (see appendEntry) and advances b past it. It panics on
 // invalid input.
-func decodeEntry(b *[]byte) graft.Entry {
+func decodeEntry(b *[]byte) core.Entry {
 	index := uvarint(b)
 	term := uvarint(b)
 
-	var content graft.EntryData
-	switch typ := graft.EntryType(u8(b)); typ {
-	case graft.EntryTypeNoop:
-		content = graft.EntryNoop{}
-	case graft.EntryTypeMembership:
-		content = graft.EntryMembership{} // not implemented yet
-	case graft.EntryTypePropose:
-		content = graft.EntryPropose{Data: blob(b)}
+	var content core.EntryData
+	switch typ := core.EntryType(u8(b)); typ {
+	case core.EntryTypeNoop:
+		content = core.EntryNoop{}
+	case core.EntryTypeMembership:
+		content = core.EntryMembership{} // not implemented yet
+	case core.EntryTypePropose:
+		content = core.EntryPropose{Data: blob(b)}
 	default:
 		panic(fmt.Sprintf("invalid entry type %d", typ))
 	}
 
-	return graft.Entry{
-		Index:   graft.Index(index),
-		Term:    graft.Term(term),
+	return core.Entry{
+		Index:   core.Index(index),
+		Term:    core.Term(term),
 		Content: content,
 	}
 }

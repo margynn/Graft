@@ -6,14 +6,14 @@ import (
 	"strconv"
 	"strings"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 	"github.com/margynn/graft/driver/internal/codec"
 )
 
 // journal maps Persist outputs onto Storage: one segment per Persist, replayed in order.
 type journal struct {
 	storage       Storage
-	snapshotIndex graft.Index
+	snapshotIndex core.Index
 	next          uint64 // key of the next segment
 	first         uint64 // smallest key of a segment
 }
@@ -29,29 +29,29 @@ func newJournal(s Storage) *journal {
 
 // open replays seg/0..seg/<last>, in order, into the state NewNode restores, and
 // positions next after the last one. A missing segment means storage broke its contract.
-func (j *journal) open(ctx context.Context) (graft.Persist, error) {
+func (j *journal) open(ctx context.Context) (core.Persist, error) {
 	next, first, err := j.count(ctx)
 	if err != nil {
-		return graft.Persist{}, err
+		return core.Persist{}, err
 	}
-	segs := make([]graft.Persist, 0, next-first)
+	segs := make([]core.Persist, 0, next-first)
 	for i := first; i < next; i++ {
 		data, err := j.storage.Get(ctx, segKey(i))
 		if err != nil {
-			return graft.Persist{}, fmt.Errorf("storage get segment %d: %w", i, err)
+			return core.Persist{}, fmt.Errorf("storage get segment %d: %w", i, err)
 		}
 		if data == nil {
-			return graft.Persist{}, fmt.Errorf("segment %d missing (last is %d)", i, next-1)
+			return core.Persist{}, fmt.Errorf("segment %d missing (last is %d)", i, next-1)
 		}
 		seg, err := codec.DecodeSegment(data)
 		if err != nil {
-			return graft.Persist{}, fmt.Errorf("decode segment %d: %w", i, err)
+			return core.Persist{}, fmt.Errorf("decode segment %d: %w", i, err)
 		}
 		segs = append(segs, seg)
 	}
 	persist, err := build(segs)
 	if err != nil {
-		return graft.Persist{}, err
+		return core.Persist{}, err
 	}
 	j.first = first
 	j.next = next
@@ -101,7 +101,7 @@ func parseSegKey(key string) (uint64, error) {
 }
 
 // write durably appends p as seg/<next>.
-func (j *journal) write(ctx context.Context, p graft.Persist) error {
+func (j *journal) write(ctx context.Context, p core.Persist) error {
 	key := segKey(j.next)
 	if err := j.storage.Put(ctx, key, codec.EncodeSegment(p)); err != nil {
 		return fmt.Errorf("journal write %v: %w", key, err)
@@ -122,8 +122,8 @@ func (j *journal) write(ctx context.Context, p graft.Persist) error {
 
 // build folds segments, in order, into the state NewNode restores: the last term and
 // vote win; each segment's entries replace the log from their first index on.
-func build(segs []graft.Persist) (graft.Persist, error) {
-	var state graft.Persist
+func build(segs []core.Persist) (core.Persist, error) {
+	var state core.Persist
 	for i, p := range segs {
 		state.Term = p.Term
 		state.VotedFor = p.VotedFor
@@ -136,10 +136,10 @@ func build(segs []graft.Persist) (graft.Persist, error) {
 			continue
 		}
 		from, first := p.Entries[0].Index, state.SnapshotIndex+1
-		if from < first || from > first+graft.Index(len(state.Entries)) {
-			return graft.Persist{}, fmt.Errorf(
+		if from < first || from > first+core.Index(len(state.Entries)) {
+			return core.Persist{}, fmt.Errorf(
 				"segment %d: entries from %d, log is [%d, %d)",
-				i, from, first, first+graft.Index(len(state.Entries)),
+				i, from, first, first+core.Index(len(state.Entries)),
 			)
 		}
 		state.Entries = append(state.Entries[:from-first], p.Entries...)
@@ -148,4 +148,4 @@ func build(segs []graft.Persist) (graft.Persist, error) {
 }
 
 // DecodeSegment decodes a stored segment value, for tools that inspect Storage.
-func DecodeSegment(b []byte) (graft.Persist, error) { return codec.DecodeSegment(b) }
+func DecodeSegment(b []byte) (core.Persist, error) { return codec.DecodeSegment(b) }

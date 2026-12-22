@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 	"github.com/margynn/graft/driver"
 )
 
@@ -33,15 +33,15 @@ const dedupWindow = 1000
 // index) atomically, so the index and the dedup table are persisted with its effects.
 type stateMachine struct {
 	path  string
-	Index graft.Index        `json:"index"`
+	Index core.Index         `json:"index"`
 	Data  map[string][]byte  `json:"data"`
 	Seen  map[string]applied `json:"seen"` // command ID -> its first apply
 }
 
 // applied is a command's first apply, replayed to its retries.
 type applied struct {
-	Index  graft.Index `json:"index"`
-	Result []byte      `json:"result,omitempty"`
+	Index  core.Index `json:"index"`
+	Result []byte     `json:"result,omitempty"`
 }
 
 var _ driver.StateMachine = (*stateMachine)(nil)
@@ -65,14 +65,14 @@ func newStateMachine(path string) (*stateMachine, error) {
 }
 
 // LastApplied implements [driver.StateMachine].
-func (s *stateMachine) LastApplied(_ context.Context) (graft.Index, error) {
+func (s *stateMachine) LastApplied(_ context.Context) (core.Index, error) {
 	return s.Index, nil
 }
 
 // Apply implements [driver.StateMachine]. An invalid command is a no-op: every node
 // skips it the same way. A retried command (ID already seen) is not applied again: it
 // returns the first result.
-func (s *stateMachine) Apply(_ context.Context, index graft.Index, data []byte) ([]byte, error) {
+func (s *stateMachine) Apply(_ context.Context, index core.Index, data []byte) ([]byte, error) {
 	var c command
 	var res []byte
 	if json.Unmarshal(data, &c) == nil {
@@ -95,7 +95,7 @@ func (s *stateMachine) Apply(_ context.Context, index graft.Index, data []byte) 
 }
 
 // persist evicts IDs older than dedupWindow, then writes the state with index.
-func (s *stateMachine) persist(index graft.Index) error {
+func (s *stateMachine) persist(index core.Index) error {
 	for id, a := range s.Seen {
 		if index-a.Index >= dedupWindow {
 			delete(s.Seen, id)

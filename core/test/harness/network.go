@@ -1,9 +1,9 @@
 package harness
 
-import graft "github.com/margynn/graft/core"
+import "github.com/margynn/graft/core"
 
 // send puts the Send outputs on the network, dropping those that cannot be delivered.
-func (c *C) send(s *graft.Send) {
+func (c *C) send(s *core.Send) {
 	if !c.reachable(s.Envelope) {
 		return // unplugged: always dropped, chaos never sees it
 	}
@@ -23,7 +23,7 @@ func (c *C) send(s *graft.Send) {
 
 // release moves each delayed message to this tick, unless chaos holds it back once more.
 func (c *C) release() {
-	var still []graft.Envelope
+	var still []core.Envelope
 	for _, env := range c.delayed {
 		if c.chance(c.opts.chaos.Delay) {
 			still = append(still, env) // late again
@@ -50,10 +50,10 @@ func (c *C) deliver() error {
 		if !c.reachable(env) {
 			continue
 		}
-		if _, ok := env.Message.(*graft.InstallSnapshot); ok {
+		if _, ok := env.Message.(*core.InstallSnapshot); ok {
 			c.installs++
 		}
-		if _, err := c.step(env.To, &graft.Receive{Envelope: env}); err != nil {
+		if _, err := c.step(env.To, &core.Receive{Envelope: env}); err != nil {
 			return err
 		}
 	}
@@ -62,6 +62,6 @@ func (c *C) deliver() error {
 
 // reachable reports whether env can cross the network: neither end is isolated and the
 // receiver runs. Messages in flight from a node that crashed since are still delivered.
-func (c *C) reachable(env graft.Envelope) bool {
+func (c *C) reachable(env core.Envelope) bool {
 	return c.nodes[env.To].up()
 }

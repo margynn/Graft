@@ -9,12 +9,12 @@
     type Snapshotter interface {
         // Snapshot persists a consistent view of StateMachine and returns its applied index.
         // Must be durable before returning. Apply may run concurrently.
-        Snapshot(ctx context.Context) (graft.Index, error)
+        Snapshot(ctx context.Context) (core.Index, error)
 
         // Restore fetches the snapshot at index (from peer `from` or external store) and
         // atomically replaces StateMachine's state so LastApplied returns index.
         // The driver pauses Apply until Restore returns.
-        Restore(ctx context.Context, from graft.NodeID, index graft.Index) error
+        Restore(ctx context.Context, from core.NodeID, index core.Index) error
     }
   ```
 
@@ -31,7 +31,7 @@
 - Supprimer sendSnapshot, chunkSize, chunk, readChunks et les imports fmt, io, iter.
 - Simplifier deliver :
   ```go
-    func (s *sender) deliver(ctx context.Context, env graft.Envelope) {
+    func (s *sender) deliver(ctx context.Context, env core.Envelope) {
         if err := s.sendFrame(ctx, env.To, &codec.Envelope{Envelope: env}); err != nil {
             s.log.Debug("send failed",
                 slog.Uint64("to", uint64(env.To)),
@@ -46,8 +46,8 @@
 - Ajouter snapshotter Snapshotter et restorec <-chan restoreReq sur applier :
   ```go
     type restoreReq struct {
-        from  graft.NodeID
-        index graft.Index
+        from  core.NodeID
+        index core.Index
         done  chan error
     }
   ```
@@ -69,7 +69,7 @@
 
 - Dans compaction :
   - Supprimer current \*Snapshot.
-  - Remplacer ready chan \*Snapshot par ready chan graft.Index (0 = échec, reset running).
+  - Remplacer ready chan \*Snapshot par ready chan core.Index (0 = échec, reset running).
   - Ajouter snapshotter Snapshotter.
 - Dans loop.run :
   ```go
@@ -78,7 +78,7 @@
         if idx == 0 {
             continue
         }
-        in = &graft.Compact{Index: idx}
+        in = &core.Compact{Index: idx}
   ```
 - Dans loop.snapshot (erreur non-fatale : log + reset running) :
   ```go
@@ -112,16 +112,16 @@
             return fmt.Errorf("driver: deliver: %w", err)
         }
         env := f.(*codec.Envelope).Envelope
-        if m, ok := env.Message.(*graft.InstallSnapshot); ok && m.Term >= d.Status().Term {
+        if m, ok := env.Message.(*core.InstallSnapshot); ok && m.Term >= d.Status().Term {
             d.installSnapshot(env, m)
             return nil
         }
-        return d.submit(ctx, "deliver", &graft.Receive{Envelope: env})
+        return d.submit(ctx, "deliver", &core.Receive{Envelope: env})
     }
   ```
 - Ajouter installSnapshot (non-bloquant pour Deliver, au plus un Restore actif) :
   ```go
-    func (d *D) installSnapshot(env graft.Envelope, m *graft.InstallSnapshot) {
+    func (d *D) installSnapshot(env core.Envelope, m *core.InstallSnapshot) {
         if !d.restoring.CompareAndSwap(false, true) {
             return // restore already in flight; leader will retry
         }
@@ -146,7 +146,7 @@
             case <-ctx.Done():
                 return nil
             }
-            _ = d.submit(ctx, "install-snapshot", &graft.Receive{Envelope: env})
+            _ = d.submit(ctx, "install-snapshot", &core.Receive{Envelope: env})
             return nil
         })
     }

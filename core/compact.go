@@ -1,4 +1,4 @@
-package graft
+package core
 
 // replyingLeader returns the leader state if a response from a known peer belongs to
 // our current leadership, and records the peer as active (CheckQuorum).

@@ -1,4 +1,4 @@
-package graft
+package core
 
 func (n *nodeState) onTransferLeadership(to NodeID) []Output {
 	l, ok := n.role.(*leader)

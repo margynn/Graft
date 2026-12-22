@@ -1,4 +1,4 @@
-package graft
+package core
 
 // Role is the public view of a node's role (§5.1).
 type Role uint8

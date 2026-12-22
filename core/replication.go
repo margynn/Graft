@@ -1,4 +1,4 @@
-package graft
+package core
 
 // appendEntries applies m to the log (§5.3). It returns the index of the first entry
 // written (0 if none) and the response to send back:

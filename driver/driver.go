@@ -9,16 +9,16 @@ import (
 	"sync"
 	"sync/atomic"
 
-	graft "github.com/margynn/graft/core"
+	"github.com/margynn/graft/core"
 	"github.com/margynn/graft/driver/internal/codec"
 )
 
-// Driver runs a graft.Node. It holds only the public API and the lifecycle: the Node
+// Driver runs a core.Node. It holds only the public API and the lifecycle: the Node
 // lives in loop, the state machine in applier, the transport in receive and send.
 type D struct {
-	reqc     chan<- graft.Input
+	reqc     chan<- core.Input
 	proposec chan<- proposal
-	status   *atomic.Pointer[graft.Status] // published by the loop
+	status   *atomic.Pointer[core.Status] // published by the loop
 	log      *slog.Logger
 
 	// ctx is cancelled on Stop or on a fatal error (its cause).
@@ -30,14 +30,14 @@ type D struct {
 // proposal is an Execute call: the command and where to answer. Never mutated.
 type proposal struct {
 	data     []byte
-	accepted chan *graft.ProposalResult // answered by the loop
-	result   chan []byte                // answered by the applier; closed if lost
+	accepted chan *core.ProposalResult // answered by the loop
+	result   chan []byte               // answered by the applier; closed if lost
 }
 
 // New restores the node from storage and starts it. Call Stop to release resources.
 func New(
-	id graft.NodeID,
-	peers []graft.NodeID,
+	id core.NodeID,
+	peers []core.NodeID,
 	storage Storage,
 	transport Transport,
 	machine StateMachine,
@@ -64,11 +64,11 @@ func New(
 	if i := slices.Index(peers, id); i >= 0 {
 		peers = slices.Delete(slices.Clone(peers), i, i+1)
 	}
-	node, err := graft.NewNode(
+	node, err := core.NewNode(
 		id,
 		peers,
-		graft.WithState(state),
-		graft.WithAppliedIndex(index),
+		core.WithState(state),
+		core.WithAppliedIndex(index),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("node: %w", err)
@@ -76,9 +76,9 @@ func New(
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	proposec := make(chan proposal, inboxSize)
-	reqc := make(chan graft.Input, inboxSize)
+	reqc := make(chan core.Input, inboxSize)
 	applyc := make(chan commitBatch, applySize)
-	status := &atomic.Pointer[graft.Status]{}
+	status := &atomic.Pointer[core.Status]{}
 	initial := node.Status()
 	status.Store(&initial)
 
@@ -108,14 +108,14 @@ func New(
 		},
 		nextID:   0,
 		inflight: make(map[uint64]proposal),
-		pending:  make(map[graft.Index]waiter),
+		pending:  make(map[core.Index]waiter),
 		sender: sender{
 			transport:   transport,
 			snapshotter: snapshotter,
 			timeout:     o.sendTimeout,
 			log:         d.log,
 		},
-		sending: make(map[graft.NodeID]chan struct{}),
+		sending: make(map[core.NodeID]chan struct{}),
 		spawn:   d.spawn,
 	}
 	a := &applier{
@@ -151,7 +151,7 @@ func (d *D) stopErr() error {
 
 // Status returns the node's last durable state. It never blocks and may lag the node by
 // one step. Leader is the node's local view: a partitioned leader may still report itself.
-func (d *D) Status() graft.Status { return *d.status.Load() }
+func (d *D) Status() core.Status { return *d.status.Load() }
 
 // Done is closed on Stop or a fatal error. Call Stop to wait for goroutines and get the
 // cause.
@@ -185,7 +185,7 @@ func (d *D) Deliver(ctx context.Context, payload []byte) error {
 	}
 	switch f := f.(type) {
 	case *codec.Envelope:
-		return d.submit(ctx, "deliver", &graft.Receive{Envelope: f.Envelope})
+		return d.submit(ctx, "deliver", &core.Receive{Envelope: f.Envelope})
 	case *codec.Chunk:
 		return nil
 	case *codec.Ack:
@@ -196,7 +196,7 @@ func (d *D) Deliver(ctx context.Context, payload []byte) error {
 
 // submit queues in for the loop, unless ctx or the driver is done. op names the caller
 // in the error.
-func (d *D) submit(ctx context.Context, op string, in graft.Input) error {
+func (d *D) submit(ctx context.Context, op string, in core.Input) error {
 	select {
 	case d.reqc <- in:
 		return nil
@@ -214,7 +214,7 @@ func (d *D) submit(ctx context.Context, op string, in graft.Input) error {
 func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
 	p := proposal{
 		data:     command,
-		accepted: make(chan *graft.ProposalResult, 1),
+		accepted: make(chan *core.ProposalResult, 1),
 		result:   make(chan []byte, 1),
 	}
 
@@ -252,6 +252,6 @@ func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
 
 // Transfer asks the node, if leader, to hand leadership to to. It returns once the
 // request is queued, not when the transfer completes: watch Status for the outcome.
-func (d *D) Transfer(ctx context.Context, to graft.NodeID) error {
-	return d.submit(ctx, "transfer", &graft.TransferLeadership{To: to})
+func (d *D) Transfer(ctx context.Context, to core.NodeID) error {
+	return d.submit(ctx, "transfer", &core.TransferLeadership{To: to})
 }
