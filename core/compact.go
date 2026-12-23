@@ -33,7 +33,7 @@ func (n *nodeState) onCompact(index Index) []Output {
 		return nil // safety: cannot compact uncommitted
 	}
 	n.persistent.log.compact(index)
-	return nil //[]Output{&Restore{Index: index}}
+	return nil
 }
 
 func (n *nodeState) onInstallSnapshot(from NodeID, m *InstallSnapshot) []Output {
@@ -49,15 +49,26 @@ func (n *nodeState) onInstallSnapshot(from NodeID, m *InstallSnapshot) []Output 
 	}
 	n.becomeFollower(m.Term, from)
 
-	// 2. Log: adopt the snapshot unless we already hold it (committed prefix).
-	if m.LastIncludedIndex > n.volatile.commitIndex {
-		n.persistent.log.install(m.LastIncludedIndex, m.LastIncludedTerm)
-		n.volatile.commitIndex = m.LastIncludedIndex
+	// 2. Already hold it (committed prefix): answer now.
+	if m.LastIncludedIndex <= n.volatile.commitIndex {
+		return []Output{n.send(from, &InstallSnapshotResponse{
+			Term:              n.persistent.currentTerm,
+			LastIncludedIndex: m.LastIncludedIndex,
+		})}
 	}
-	return []Output{n.send(from, &InstallSnapshotResponse{
-		Term:              n.persistent.currentTerm,
-		LastIncludedIndex: m.LastIncludedIndex,
-	})}
+
+	// 3. Already restoring: finish it first, whatever the leader now offers.
+	if n.volatile.restoring != nil {
+		return nil
+	}
+
+	// 4. Ask the caller to restore it. Log, commit and answer wait for Restored.
+	n.volatile.restoring = &restoring{
+		from:  from,
+		index: m.LastIncludedIndex,
+		term:  m.LastIncludedTerm,
+	}
+	return []Output{&Restore{From: from, Index: m.LastIncludedIndex}}
 }
 
 func (n *nodeState) onInstallSnapshotResponse(from NodeID, m *InstallSnapshotResponse) []Output {
@@ -67,4 +78,28 @@ func (n *nodeState) onInstallSnapshotResponse(from NodeID, m *InstallSnapshotRes
 	}
 	n.confirm(l, from, m.LastIncludedIndex)
 	return []Output{n.sendAppendEntries(from, l.nextIndex[from])}
+}
+
+// onRestored completes an InstallSnapshot once the caller restored the state machine:
+// only then does the log adopt the snapshot and the leader hear about it.
+func (n *nodeState) onRestored(m *Restored) []Output {
+	r := n.volatile.restoring
+	if r == nil || r.index != m.Index {
+		return nil // stale: never asked, or superseded
+	}
+	n.volatile.restoring = nil
+	if !m.Success {
+		return nil // the leader resends InstallSnapshot
+	}
+	if r.index > n.volatile.commitIndex { // else: caught up by AppendEntries meanwhile
+		n.persistent.log.install(r.index, r.term)
+		n.volatile.commitIndex = r.index
+	}
+	if n.lead == None {
+		return nil // no leader to answer: the next one catches us up
+	}
+	return []Output{n.send(n.lead, &InstallSnapshotResponse{
+		Term:              n.persistent.currentTerm,
+		LastIncludedIndex: r.index,
+	})}
 }

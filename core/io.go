@@ -45,7 +45,8 @@ type Compact struct {
 }
 
 type Restored struct {
-	Index Index
+	Index   Index
+	Success bool
 }
 
 func (*Tick) isInput()               {}

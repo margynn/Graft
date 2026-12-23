@@ -176,6 +176,14 @@ type persistentState struct {
 // the caller, which applies entries on Commit.
 type volatileState struct {
 	commitIndex Index
+	restoring   *restoring // InstallSnapshot accepted, waiting for Restored
+}
+
+// restoring is a snapshot the caller is restoring: installed on Restored, not before.
+type restoring struct {
+	from  NodeID // leader that sent it, answered on Restored
+	index Index
+	term  Term
 }
 
 // newNodeState returns a follower at term 0. seed makes timeouts deterministic.
@@ -200,7 +208,10 @@ func newNodeState(id NodeID, peers []NodeID, opts options) *nodeState {
 			currentTerm: opts.persist.Term,
 			votedFor:    opts.persist.VotedFor,
 		},
-		volatile:        volatileState{commitIndex: max(opts.commit, opts.persist.SnapshotIndex)},
+		volatile: volatileState{
+			commitIndex: max(opts.commit, opts.persist.SnapshotIndex),
+			restoring:   nil,
+		},
 		lead:            None,
 		elapsed:         0,
 		electionTimeout: 0,

@@ -28,7 +28,7 @@ func (n *nodeState) step(in Input) []Output {
 		out = n.onCompact(in.Index)
 
 	case *Restored:
-		// out = //
+		out = n.onRestored(in)
 	}
 
 	n.advanceCommit() // single point: matchIndex or leader log may have changed
