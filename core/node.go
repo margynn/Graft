@@ -37,6 +37,7 @@ type options struct {
 	seed          uint64
 	commit        Index
 	maxBytePerMsg uint64
+	snapshotBytes uint64
 }
 
 // WithSeed makes the randomized election timeouts deterministic. Default: 0.
@@ -63,6 +64,12 @@ func WithAppliedIndex(index Index) Option {
 // Limit the size of messages over the wire.
 func WithMaxBytePerMsg(size uint64) Option {
 	return func(o *options) { o.maxBytePerMsg = size }
+}
+
+// WithSnapshotThreshold emits Snapshot once the log holds more than bytes (see
+// Status.LogBytes). Default: 0, never snapshot.
+func WithSnapshotThreshold(bytes uint64) Option {
+	return func(o *options) { o.snapshotBytes = bytes }
 }
 
 // const MaxBytesPerMsg = 32 << 10 // 32 Kib
@@ -163,6 +170,7 @@ type nodeState struct {
 	elapsed         int // ticks since last election timer reset
 	electionTimeout int // randomized at each reset (§5.2)
 	maxBytePerMsg   uint64
+	snapshotBytes   uint64 // log size that triggers a Snapshot; 0: never
 }
 
 // persistentState is updated on stable storage before responding to RPCs (Figure 2).
@@ -175,15 +183,10 @@ type persistentState struct {
 // volatileState is held in memory on all servers (Figure 2). lastApplied is tracked by
 // the caller, which applies entries on Commit.
 type volatileState struct {
-	commitIndex Index
-	restoring   *restoring // InstallSnapshot accepted, waiting for Restored
-}
-
-// restoring is a snapshot the caller is restoring: installed on Restored, not before.
-type restoring struct {
-	from  NodeID // leader that sent it, answered on Restored
-	index Index
-	term  Term
+	commitIndex    Index
+	isSnapshotting bool // Snapshot emitted, waiting for Snapshotted
+	isRestoring    bool // Restore emitted, waiting for Restored
+	restoringTerm  Term // term of the snapshot being restored, for log.install
 }
 
 // newNodeState returns a follower at term 0. seed makes timeouts deterministic.
@@ -209,13 +212,16 @@ func newNodeState(id NodeID, peers []NodeID, opts options) *nodeState {
 			votedFor:    opts.persist.VotedFor,
 		},
 		volatile: volatileState{
-			commitIndex: max(opts.commit, opts.persist.SnapshotIndex),
-			restoring:   nil,
+			commitIndex:    max(opts.commit, opts.persist.SnapshotIndex),
+			isSnapshotting: false,
+			isRestoring:    false,
+			restoringTerm:  0,
 		},
 		lead:            None,
 		elapsed:         0,
 		electionTimeout: 0,
 		maxBytePerMsg:   opts.maxBytePerMsg,
+		snapshotBytes:   opts.snapshotBytes,
 	}
 	n.resetTimer()
 	return n

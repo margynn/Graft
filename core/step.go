@@ -24,8 +24,8 @@ func (n *nodeState) step(in Input) []Output {
 	case *TransferLeadership:
 		out = n.onTransferLeadership(in.To)
 
-	case *Compact:
-		out = n.onCompact(in.Index)
+	case *Snapshotted:
+		out = n.onSnapshotted(in)
 
 	case *Restored:
 		out = n.onRestored(in)
@@ -61,6 +61,8 @@ func (n *nodeState) step(in Input) []Output {
 			Index:   postCommitted,
 			Entries: n.persistent.log.between(lo, postCommitted),
 		})
+		// After Commit: a Snapshot covers what the caller applied, Commit included.
+		out = append(out, n.maybeSnapshot()...)
 	}
 	return out
 }

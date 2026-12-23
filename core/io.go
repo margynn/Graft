@@ -40,10 +40,17 @@ type TransferLeadership struct {
 	To NodeID
 }
 
-type Compact struct {
-	Index Index
+// Snapshotted answers a Snapshot. On Success, the state machine is durable as a snapshot
+// up to Index, at most the caller's last applied index: the log is compacted up to it.
+// On failure, Index is ignored and the node asks again once more entries are committed.
+type Snapshotted struct {
+	Index   Index
+	Success bool
 }
 
+// Restored answers the Restore in flight (one at a time), with its Index. On Success, the
+// state machine holds the snapshot at Index: the log adopts it and the leader is answered.
+// On failure, the node drops it and waits for the leader to send InstallSnapshot again.
 type Restored struct {
 	Index   Index
 	Success bool
@@ -53,7 +60,7 @@ func (*Tick) isInput()               {}
 func (*Receive) isInput()            {}
 func (*Propose) isInput()            {}
 func (*TransferLeadership) isInput() {}
-func (*Compact) isInput()            {}
+func (*Snapshotted) isInput()        {}
 func (*Restored) isInput()           {}
 
 // ---- Outputs ----
@@ -100,6 +107,14 @@ type ProposalResult struct {
 	Leader   NodeID
 }
 
+// Snapshot asks the caller to snapshot its state machine, emitted once the log exceeds
+// the threshold (see WithSnapshotThreshold). At most one is in flight: the caller must
+// answer with Snapshotted, success or not.
+type Snapshot struct{}
+
+// Restore asks the caller to replace its state machine with the snapshot at Index,
+// fetched from From (a hint: the leader that sent InstallSnapshot). At most one is in
+// flight: the caller must answer with Restored, success or not.
 type Restore struct {
 	From  NodeID
 	Index Index
@@ -109,4 +124,5 @@ func (*Persist) isOutput()        {}
 func (*Commit) isOutput()         {}
 func (*Send) isOutput()           {}
 func (*ProposalResult) isOutput() {}
+func (*Snapshot) isOutput()       {}
 func (*Restore) isOutput()        {}

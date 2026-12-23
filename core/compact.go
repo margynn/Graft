@@ -25,14 +25,33 @@ func (n *nodeState) confirm(l *leader, from NodeID, index Index) {
 	l.acknowledge(from, index)
 }
 
-func (n *nodeState) onCompact(index Index) []Output {
-	if index <= n.persistent.log.snapshotIndex {
-		return nil // noop
+// maybeSnapshot asks for a Snapshot once the log exceeds the threshold, one at a time.
+// Called only when the commit advances: a failing or lagging caller is asked again at
+// the next commit, not at every Step.
+func (n *nodeState) maybeSnapshot() []Output {
+	if n.snapshotBytes == 0 ||
+		n.volatile.isSnapshotting ||
+		n.persistent.log.size() <= n.snapshotBytes {
+		return nil
 	}
-	if index > n.volatile.commitIndex {
+	n.volatile.isSnapshotting = true
+	return []Output{&Snapshot{}}
+}
+
+// onSnapshotted ends the Snapshot in flight and, on success, compacts the log up to the
+// snapshot.
+func (n *nodeState) onSnapshotted(m *Snapshotted) []Output {
+	n.volatile.isSnapshotting = false
+	if !m.Success {
+		return nil // asked again at the next commit
+	}
+	if m.Index <= n.persistent.log.snapshotIndex {
+		return nil // already compacted past it
+	}
+	if m.Index > n.volatile.commitIndex {
 		return nil // safety: cannot compact uncommitted
 	}
-	n.persistent.log.compact(index)
+	n.persistent.log.compact(m.Index)
 	return nil
 }
 
@@ -58,16 +77,13 @@ func (n *nodeState) onInstallSnapshot(from NodeID, m *InstallSnapshot) []Output 
 	}
 
 	// 3. Already restoring: finish it first, whatever the leader now offers.
-	if n.volatile.restoring != nil {
+	if n.volatile.isRestoring {
 		return nil
 	}
 
 	// 4. Ask the caller to restore it. Log, commit and answer wait for Restored.
-	n.volatile.restoring = &restoring{
-		from:  from,
-		index: m.LastIncludedIndex,
-		term:  m.LastIncludedTerm,
-	}
+	n.volatile.isRestoring = true
+	n.volatile.restoringTerm = m.LastIncludedTerm
 	return []Output{&Restore{From: from, Index: m.LastIncludedIndex}}
 }
 
@@ -83,23 +99,22 @@ func (n *nodeState) onInstallSnapshotResponse(from NodeID, m *InstallSnapshotRes
 // onRestored completes an InstallSnapshot once the caller restored the state machine:
 // only then does the log adopt the snapshot and the leader hear about it.
 func (n *nodeState) onRestored(m *Restored) []Output {
-	r := n.volatile.restoring
-	if r == nil || r.index != m.Index {
-		return nil // stale: never asked, or superseded
+	if !n.volatile.isRestoring {
+		return nil // never asked
 	}
-	n.volatile.restoring = nil
+	n.volatile.isRestoring = false
 	if !m.Success {
 		return nil // the leader resends InstallSnapshot
 	}
-	if r.index > n.volatile.commitIndex { // else: caught up by AppendEntries meanwhile
-		n.persistent.log.install(r.index, r.term)
-		n.volatile.commitIndex = r.index
+	if m.Index > n.volatile.commitIndex { // else: caught up by AppendEntries meanwhile
+		n.persistent.log.install(m.Index, n.volatile.restoringTerm)
+		n.volatile.commitIndex = m.Index
 	}
 	if n.lead == None {
 		return nil // no leader to answer: the next one catches us up
 	}
 	return []Output{n.send(n.lead, &InstallSnapshotResponse{
 		Term:              n.persistent.currentTerm,
-		LastIncludedIndex: r.index,
+		LastIncludedIndex: m.Index,
 	})}
 }
