@@ -87,6 +87,7 @@ func New(
 	reqc := make(chan core.Input, inboxSize)
 	applyc := make(chan commitBatch, applySize)
 	snapshotc := make(chan core.Index, 1) // applier -> loop, one snapshot in flight
+	restorec := make(chan core.Restore, inboxSize)
 	status := &atomic.Pointer[core.Status]{}
 	initial := node.Status()
 	status.Store(&initial)
@@ -109,6 +110,7 @@ func New(
 		reqc:     reqc,
 		proposec: proposec,
 		applyc:   applyc,
+		restorec: restorec,
 		compaction: compaction{
 			enabled:   o.snapshotter != nil,
 			running:   false,
@@ -127,12 +129,13 @@ func New(
 		spawn:   d.spawn,
 	}
 	a := &applier{
-		machine:      machine,
-		snapshotter:  o.snapshotter,
-		applyc:       applyc,
-		applied:      index,
-		restorec:     make(chan restoreReq),
-		snapshotDone: snapshotc,
+		machine:     machine,
+		snapshotter: o.snapshotter,
+		applyc:      applyc,
+		applied:     index,
+		restorec:    restorec,
+		out:         reqc,
+		log:         d.log,
 	}
 
 	d.spawn(l.run)

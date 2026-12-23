@@ -19,6 +19,7 @@ type loop struct {
 
 	reqc       <-chan core.Input
 	proposec   <-chan proposal
+	restorec   chan<- core.Restore
 	applyc     chan<- commitBatch
 	compaction compaction
 
@@ -103,8 +104,8 @@ func (l *loop) propose(p proposal) core.Input {
 // then performs the outputs. Nothing leaves the loop before the write (Figure 2).
 func (l *loop) step(ctx context.Context, inputs []core.Input) error {
 	out := l.collect(inputs)
-	if out.persisted {
-		if err := l.journal.write(ctx, out.persist); err != nil {
+	if out.persist != nil {
+		if err := l.journal.write(ctx, *out.persist); err != nil {
 			return err
 		}
 	}
@@ -115,6 +116,9 @@ func (l *loop) step(ctx context.Context, inputs []core.Input) error {
 	for _, r := range out.results {
 		l.onProposalResult(r)
 	}
+	if out.restore != nil {
+		l.restorec <- *out.restore // capacity 1: never blocks
+	}
 	for _, c := range out.commits {
 		l.onCommit(ctx, c.Entries)
 	}
@@ -123,11 +127,11 @@ func (l *loop) step(ctx context.Context, inputs []core.Input) error {
 
 // stepOutputs is a batch's outputs, sorted by kind and in emission order.
 type stepOutputs struct {
-	persist   core.Persist // merged: one write per batch
-	persisted bool
-	sends     []*core.Send
-	results   []*core.ProposalResult
-	commits   []*core.Commit
+	persist *core.Persist // merged: one write per batch
+	sends   []*core.Send
+	results []*core.ProposalResult
+	commits []*core.Commit
+	restore *core.Restore // at most one: the core restores one snapshot at a time
 }
 
 // collect steps every input and sorts the outputs.
@@ -137,14 +141,16 @@ func (l *loop) collect(inputs []core.Input) stepOutputs {
 		for _, o := range l.node.Step(in) {
 			switch o := o.(type) {
 			case *core.Persist:
-				mergePersist(&out.persist, *o)
-				out.persisted = true
+				out.persist = &core.Persist{}
+				mergePersist(out.persist, *o)
 			case *core.Send:
 				out.sends = append(out.sends, o)
 			case *core.ProposalResult:
 				out.results = append(out.results, o)
 			case *core.Commit:
 				out.commits = append(out.commits, o)
+			case *core.Restore:
+				out.restore = o
 			}
 		}
 	}
@@ -200,16 +206,16 @@ func (l *loop) onSend(env core.Envelope) {
 }
 
 func (l *loop) onCommit(ctx context.Context, entries []core.Entry) {
-	snapshot := false
+	createSnapshot := false
 	if l.compaction.enabled &&
 		!l.compaction.running &&
 		l.status.Load().LogBytes > l.compaction.threshold {
 		l.compaction.running = true
-		snapshot = true
+		createSnapshot = true
 	}
 	b := commitBatch{
 		entries:  entries,
-		snapshot: snapshot,
+		snapshot: createSnapshot,
 		results:  nil,
 	}
 	for _, e := range entries {

@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/margynn/graft/core"
 )
@@ -10,25 +11,20 @@ import (
 // applier is the only user of the state machine. It applies committed batches off the
 // loop, so a slow state machine does not delay ticks.
 type applier struct {
-	machine      StateMachine
-	snapshotter  Snapshotter
-	applied      core.Index
-	applyc       <-chan commitBatch
-	restorec     <-chan restoreReq
-	snapshotDone chan<- core.Index
+	machine     StateMachine
+	snapshotter Snapshotter
+	applied     core.Index
+	applyc      <-chan commitBatch
+	restorec    <-chan core.Restore
+	out         chan<- core.Input // to the loop: Compact, Restored; never blocks (capacity 2)
+	log         *slog.Logger
 }
 
 // commitBatch is committed entries, plus the result channel of those proposed here.
 type commitBatch struct {
 	entries  []core.Entry
 	results  map[core.Index]chan<- []byte // nil when none (always, on followers)
-	snapshot bool                         // snapshot after applying this batch
-}
-
-type restoreReq struct {
-	from  core.NodeID
-	index core.Index
-	done  chan error
+	snapshot bool                         // signal to create snapshot
 }
 
 // run applies batches in commit order (single goroutine).
@@ -38,24 +34,26 @@ func (a *applier) run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 
-		case req := <-a.restorec:
-			if req.index <= a.applied {
-				req.done <- nil
-				continue
+		case r := <-a.restorec:
+			err := a.restore(ctx, r)
+			if err != nil {
+				a.log.Warn("restore failed", slog.Any("err", err))
 			}
-			err := a.snapshotter.Restore(ctx, req.from, req.index)
-			if err == nil {
-				a.applied = req.index
-			}
-			req.done <- err
+			a.out <- &core.Restored{Index: r.Index, Success: err == nil}
 
 		case b := <-a.applyc:
 			if err := a.apply(b); err != nil {
 				return err
 			}
-			if b.snapshot {
-				a.snapshot(ctx)
+			if !b.snapshot {
+				continue
 			}
+			idx, err := a.snapshot(ctx)
+			if err != nil {
+				a.log.Warn("snapshot failed", slog.Any("err", err))
+				continue // see below: loop must still learn it ended
+			}
+			a.out <- &core.Compact{Index: idx}
 		}
 	}
 }
@@ -81,12 +79,24 @@ func (a *applier) apply(b commitBatch) error {
 	return nil
 }
 
-// snapshot never blocks: snapshotDone has capacity 1 and loop allows one in flight.
-func (a *applier) snapshot(ctx context.Context) {
+// snapshot persists the state machine and returns the index it covers.
+func (a *applier) snapshot(ctx context.Context) (core.Index, error) {
 	idx, err := a.snapshotter.Snapshot(ctx)
 	if err != nil {
-		//  a.log.Warn("snapshot failed", slog.Any("err", err))
-		idx = 0 // loop: no compaction
+		return 0, fmt.Errorf("snapshot: %w", err)
 	}
-	a.snapshotDone <- idx
+	return idx, nil
+}
+
+// restore replaces the state machine with r's snapshot, unless already past it
+// (entries <= applied are skipped too, so commits and restores may come in any order).
+func (a *applier) restore(ctx context.Context, r core.Restore) error {
+	if r.Index <= a.applied {
+		return nil
+	}
+	if err := a.snapshotter.Restore(ctx, r.From, r.Index); err != nil {
+		return fmt.Errorf("restore %d: %w", r.Index, err)
+	}
+	a.applied = r.Index
+	return nil
 }

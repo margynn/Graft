@@ -91,6 +91,12 @@ func (c *C) apply(id core.NodeID, out []core.Output) error {
 			c.send(e)
 		case *core.ProposalResult:
 			// returned to the caller
+		case *core.Restore:
+			// TODO(restore): not simulated yet, so a follower that gets a snapshot stays
+			// stuck in restoring and the fuzz still passes (no safety violation). Do:
+			//   - feed core.Restored back after a random delay, randomly Success or not;
+			//   - on Success, advance the simulated applied index to e.Index;
+			//   - add a liveness check: a restoring follower eventually catches up.
 		}
 	}
 	return nil

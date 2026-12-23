@@ -197,8 +197,6 @@ type TimeoutNow struct {
 	Term Term
 }
 
-// InstallSnapshot offers the leader's snapshot at LastIncludedIndex (§7). The driver
-// transfers the snapshot bytes, then delivers this message unchanged to the follower.
 type InstallSnapshot struct {
 	Term              Term
 	LeaderID          NodeID
