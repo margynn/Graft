@@ -14,15 +14,11 @@ const maxFrameSize = 64 << 20
 type Frame interface{ isFrame() }
 
 func (*Envelope) isFrame() {}
-func (*Chunk) isFrame()    {}
-func (*Ack) isFrame()      {}
 
 // Frame kinds: part of the wire format, append only.
 const (
 	kindInvalid byte = iota
 	kindEnvelope
-	kindChunk
-	kindAck
 )
 
 // EncodeFrame encodes f for Transport.Send.
@@ -44,10 +40,6 @@ func EncodeFrame(f Frame) []byte {
 	switch f := f.(type) {
 	case *Envelope:
 		b = appendEnvelope(append(b, kindEnvelope), f.Envelope)
-	case *Chunk:
-		b = appendChunk(append(b, kindChunk), f)
-	case *Ack:
-		b = appendAck(append(b, kindAck), f)
 	default:
 		panic(fmt.Sprintf("codec: encode unknown frame %T", f))
 	}
@@ -70,10 +62,6 @@ func DecodeFrame(b []byte) (_ Frame, err error) {
 	switch kind := u8(&b); kind {
 	case kindEnvelope:
 		f = &Envelope{Envelope: decodeEnvelope(&b)}
-	case kindChunk:
-		f = decodeChunk(&b)
-	case kindAck:
-		f = decodeAck(&b)
 	default:
 		return nil, fmt.Errorf("unknown frame kind %d", kind)
 	}

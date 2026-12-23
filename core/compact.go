@@ -33,7 +33,7 @@ func (n *nodeState) onCompact(index Index) []Output {
 		return nil // safety: cannot compact uncommitted
 	}
 	n.persistent.log.compact(index)
-	return nil
+	return nil //[]Output{&Restore{Index: index}}
 }
 
 func (n *nodeState) onInstallSnapshot(from NodeID, m *InstallSnapshot) []Output {

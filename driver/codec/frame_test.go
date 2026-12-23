@@ -21,7 +21,6 @@ func TestDecodeFrameInvalid(t *testing.T) {
 		),
 		"too large":    make([]byte, maxFrameSize+1),
 		"invalid kind": appendIntegrityChecksum([]byte{kindInvalid}),
-		"unknown kind": appendIntegrityChecksum([]byte{kindAck + 1}),
 	}
 	for name, b := range tests {
 		t.Run(name, func(t *testing.T) {

@@ -41,7 +41,6 @@ func New(
 	storage Storage,
 	transport Transport,
 	machine StateMachine,
-	snapshotter Snapshotter,
 	opts ...Option,
 ) (*D, error) {
 	o := defaults()
@@ -58,6 +57,15 @@ func New(
 	index, err := machine.LastApplied(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("machine last applied: %w", err)
+	}
+	if index < state.SnapshotIndex { // log compacted past the machine: restore it first
+		if o.snapshotter == nil {
+			return nil, fmt.Errorf("snapshot %d in storage but no Snapshotter", state.SnapshotIndex)
+		}
+		if err := o.snapshotter.Restore(ctx, core.None, state.SnapshotIndex); err != nil {
+			return nil, fmt.Errorf("restore %d: %w", state.SnapshotIndex, err)
+		}
+		index = state.SnapshotIndex
 	}
 
 	// safety: remove id from peers
@@ -78,6 +86,7 @@ func New(
 	proposec := make(chan proposal, inboxSize)
 	reqc := make(chan core.Input, inboxSize)
 	applyc := make(chan commitBatch, applySize)
+	snapshotc := make(chan core.Index, 1) // applier -> loop, one snapshot in flight
 	status := &atomic.Pointer[core.Status]{}
 	initial := node.Status()
 	status.Store(&initial)
@@ -101,27 +110,29 @@ func New(
 		proposec: proposec,
 		applyc:   applyc,
 		compaction: compaction{
-			threshold: o.compactionThresholdBytes,
+			enabled:   o.snapshotter != nil,
 			running:   false,
-			ready:     make(chan *Snapshot),
-			current:   nil,
+			threshold: o.compactionThresholdBytes,
+			ready:     snapshotc,
 		},
 		nextID:   0,
 		inflight: make(map[uint64]proposal),
 		pending:  make(map[core.Index]waiter),
 		sender: sender{
-			transport:   transport,
-			snapshotter: snapshotter,
-			timeout:     o.sendTimeout,
-			log:         d.log,
+			transport: transport,
+			timeout:   o.sendTimeout,
+			log:       d.log,
 		},
 		sending: make(map[core.NodeID]chan struct{}),
 		spawn:   d.spawn,
 	}
 	a := &applier{
-		machine: machine,
-		applyc:  applyc,
-		applied: index,
+		machine:      machine,
+		snapshotter:  o.snapshotter,
+		applyc:       applyc,
+		applied:      index,
+		restorec:     make(chan restoreReq),
+		snapshotDone: snapshotc,
 	}
 
 	d.spawn(l.run)
@@ -186,10 +197,6 @@ func (d *D) Deliver(ctx context.Context, payload []byte) error {
 	switch f := f.(type) {
 	case *codec.Envelope:
 		return d.submit(ctx, "deliver", &core.Receive{Envelope: f.Envelope})
-	case *codec.Chunk:
-		return nil
-	case *codec.Ack:
-		return nil
 	}
 	return nil
 }

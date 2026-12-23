@@ -2,7 +2,6 @@ package driver
 
 import (
 	"context"
-	"io"
 
 	"github.com/margynn/graft/core"
 )
@@ -50,26 +49,25 @@ type StateMachine interface {
 	Apply(index core.Index, command []byte) ([]byte, error)
 }
 
-type Snapshot struct {
-	Index core.Index
-	Open  func(context.Context) (io.ReadCloser, error)
-}
-
-// Snapshotter captures and restores the same state managed by StateMachine.
+// Snapshotter takes and installs snapshots of the StateMachine's state, so the driver can
+// compact the log. Optional: see WithSnapshotter.
+//
+// The driver decides when; the Snapshotter moves the bytes. Transfer (chunks, retries,
+// resume after a crash, peers or an external store such as S3) and retention are owned
+// by the implementation: the driver never sees snapshot data.
+//
+// The driver never calls Snapshot, Restore and Apply concurrently.
 type Snapshotter interface {
-	// Snapshot captures a consistent view and returns its applied index and a reader.
-	// Apply may run concurrently, both during this call and while reading the result.
-	// The bytes must describe exactly the state at the returned index, unaffected by
-	// those Apply calls. The caller closes the reader when done.
-	Snapshot(ctx context.Context) (*Snapshot, error)
+	// Snapshot makes the StateMachine's current state durable as a snapshot and returns
+	// the index it covers (LastApplied at that time). Once it returns, the driver may
+	// drop log entries up to that index: the snapshot must stay available to peers until
+	// a newer one replaces it, as a lagging follower may Restore it at any time.
+	Snapshot(ctx context.Context) (core.Index, error)
 
-	// Restore replaces the state with the snapshot in reader. It must persist the
-	// state and index atomically: after success, LastApplied returns index; after a
-	// crash, recovery must never expose a partial restore.
-	// The caller pauses Apply and Snapshot until Restore returns, and closes reader.
-	Restore(ctx context.Context, index core.Index, reader io.ReadCloser) error
-
-	// Prune releases snapshots with an index strictly less than before.
-	// Readers already open must remain usable until closed.
-	Prune(ctx context.Context, before core.Index) error
+	// Restore replaces the StateMachine's state with a snapshot covering index or later,
+	// fetched from peer from (a hint: usually the leader; None when unknown) or from any
+	// other source. It must be atomic: afterwards LastApplied returns the snapshot's
+	// index, never a partial state. It may take long and must honor ctx. An error is
+	// fatal: the node stops and Restore is retried on restart.
+	Restore(ctx context.Context, from core.NodeID, index core.Index) error
 }

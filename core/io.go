@@ -44,11 +44,16 @@ type Compact struct {
 	Index Index
 }
 
+type Restored struct {
+	Index Index
+}
+
 func (*Tick) isInput()               {}
 func (*Receive) isInput()            {}
 func (*Propose) isInput()            {}
 func (*TransferLeadership) isInput() {}
 func (*Compact) isInput()            {}
+func (*Restored) isInput()           {}
 
 // ---- Outputs ----
 
@@ -94,7 +99,13 @@ type ProposalResult struct {
 	Leader   NodeID
 }
 
+type Restore struct {
+	From  NodeID
+	Index Index
+}
+
 func (*Persist) isOutput()        {}
 func (*Commit) isOutput()         {}
 func (*Send) isOutput()           {}
 func (*ProposalResult) isOutput() {}
+func (*Restore) isOutput()        {}

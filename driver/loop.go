@@ -2,7 +2,6 @@ package driver
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -33,10 +32,10 @@ type loop struct {
 }
 
 type compaction struct {
-	threshold uint64
+	enabled   bool
 	running   bool
-	ready     chan *Snapshot
-	current   *Snapshot
+	threshold uint64
+	ready     <-chan core.Index
 }
 
 type waiter struct {
@@ -61,9 +60,12 @@ func (l *loop) run(ctx context.Context) error {
 			in = req
 		case p := <-l.proposec:
 			in = l.propose(p)
-		case snap := <-l.compaction.ready:
-			l.compaction.current = snap
-			in = &core.Compact{Index: snap.Index}
+		case idx := <-l.compaction.ready:
+			l.compaction.running = false
+			if idx == 0 {
+				continue
+			}
+			in = &core.Compact{Index: idx}
 		case <-ctx.Done():
 			return nil
 		}
@@ -87,10 +89,6 @@ func (l *loop) run(ctx context.Context) error {
 		if err := l.step(ctx, batch); err != nil {
 			return err
 		}
-
-		if _, ok := in.(*core.Compact); ok {
-			l.compaction.running = false
-		}
 	}
 }
 
@@ -101,64 +99,63 @@ func (l *loop) propose(p proposal) core.Input {
 	return &core.Propose{ID: l.nextID, Data: p.data}
 }
 
-// step steps the Node over inputs, makes their state durable with one write, then
-// performs the other outputs. Nothing leaves the loop before the write: a Send or a
-// result must never expose state that is not durable. Only a journal error is returned.
+// step steps the Node over inputs, makes the resulting state durable with one write,
+// then performs the outputs. Nothing leaves the loop before the write (Figure 2).
 func (l *loop) step(ctx context.Context, inputs []core.Input) error {
-	var (
-		persist   core.Persist
-		persisted bool
-		outputs   []core.Output // Send, ProposalResult
-		commits   []*core.Commit
-	)
+	out := l.collect(inputs)
+	if out.persisted {
+		if err := l.journal.write(ctx, out.persist); err != nil {
+			return err
+		}
+	}
+	l.publishStatus()
+	for _, s := range out.sends {
+		l.onSend(s.Envelope)
+	}
+	for _, r := range out.results {
+		l.onProposalResult(r)
+	}
+	for _, c := range out.commits {
+		l.onCommit(ctx, c.Entries)
+	}
+	return nil
+}
+
+// stepOutputs is a batch's outputs, sorted by kind and in emission order.
+type stepOutputs struct {
+	persist   core.Persist // merged: one write per batch
+	persisted bool
+	sends     []*core.Send
+	results   []*core.ProposalResult
+	commits   []*core.Commit
+}
+
+// collect steps every input and sorts the outputs.
+func (l *loop) collect(inputs []core.Input) stepOutputs {
+	var out stepOutputs
 	for _, in := range inputs {
-		for _, out := range l.node.Step(in) {
-			switch o := out.(type) {
+		for _, o := range l.node.Step(in) {
+			switch o := o.(type) {
 			case *core.Persist:
-				mergePersist(&persist, *o)
-				persisted = true
+				mergePersist(&out.persist, *o)
+				out.persisted = true
+			case *core.Send:
+				out.sends = append(out.sends, o)
+			case *core.ProposalResult:
+				out.results = append(out.results, o)
 			case *core.Commit:
-				commits = append(commits, o)
-			default:
-				outputs = append(outputs, o)
+				out.commits = append(out.commits, o)
 			}
 		}
 	}
+	return out
+}
 
-	// persist once & trigger compaction
-	if persisted {
-		if err := l.journal.write(ctx, persist); err != nil {
-			return err
-		}
-		if !l.compaction.running && l.node.Status().LogBytes > l.compaction.threshold {
-			l.compaction.running = true
-			l.spawn(l.snapshot) // trigger snapshot asynchronously
-		}
-	}
-
-	// publish status once durable, only if it changed
+// publishStatus exposes the node's status to D.Status, only if it changed.
+func (l *loop) publishStatus() {
 	if s := l.node.Status(); s != *l.status.Load() {
 		l.status.Store(&s)
 	}
-
-	// send and proposal results
-	for _, out := range outputs {
-		switch o := out.(type) {
-		case *core.Send:
-			l.onSend(o.Envelope)
-		case *core.ProposalResult:
-			l.onProposalResult(o)
-		default:
-			continue
-		}
-	}
-
-	// commit last
-	for _, c := range commits {
-		l.onCommit(ctx, c.Entries)
-	}
-
-	return nil
 }
 
 // mergePersist folds p into acc, as if both were written in order: the last Term and
@@ -191,13 +188,11 @@ func (l *loop) onSend(env core.Envelope) {
 		l.sending[env.To] = sem
 	}
 
-	snap := l.compaction.current
-
 	select {
 	case sem <- struct{}{}:
 		l.spawn(func(ctx context.Context) error {
 			defer func() { <-sem }()
-			l.sender.deliver(ctx, env, snap)
+			l.sender.deliver(ctx, env)
 			return nil
 		})
 	default: // peer saturated: drop, Raft resends
@@ -205,9 +200,17 @@ func (l *loop) onSend(env core.Envelope) {
 }
 
 func (l *loop) onCommit(ctx context.Context, entries []core.Entry) {
+	snapshot := false
+	if l.compaction.enabled &&
+		!l.compaction.running &&
+		l.status.Load().LogBytes > l.compaction.threshold {
+		l.compaction.running = true
+		snapshot = true
+	}
 	b := commitBatch{
-		entries: entries,
-		results: nil,
+		entries:  entries,
+		snapshot: snapshot,
+		results:  nil,
 	}
 	for _, e := range entries {
 		wait, ok := l.pending[e.Index]
@@ -224,6 +227,7 @@ func (l *loop) onCommit(ctx context.Context, entries []core.Entry) {
 		}
 		b.results[e.Index] = wait.result
 	}
+
 	// Never dropped: blocks only when the state machine is far behind.
 	select {
 	case l.applyc <- b:
@@ -244,18 +248,5 @@ func (l *loop) onProposalResult(p *core.ProposalResult) {
 	l.pending[p.Index] = waiter{
 		term:   p.Term,
 		result: prop.result,
-	}
-}
-
-func (l *loop) snapshot(ctx context.Context) error {
-	snapshot, err := l.sender.snapshotter.Snapshot(ctx)
-	if err != nil {
-		return fmt.Errorf("snapshot: %w", err)
-	}
-	select {
-	case l.compaction.ready <- snapshot:
-		return nil
-	case <-ctx.Done():
-		return nil
 	}
 }
