@@ -202,19 +202,3 @@ func (l *raftLog) size() uint64 {
 	}
 	return size
 }
-
-// compactIndex returns the highest index <= upTo that leaves up to trailingBytes
-// of entries in (compactIndex, upTo].
-func (l *raftLog) compactIndex(upTo Index, trailingBytes uint64) Index {
-	var kept uint64
-	idx := upTo
-	for idx > l.snapshotIndex {
-		s := entrySize(l.entries[idx-l.firstIndex()])
-		if kept+s > trailingBytes {
-			break
-		}
-		kept += s
-		idx--
-	}
-	return idx
-}

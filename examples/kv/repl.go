@@ -33,22 +33,25 @@ type repl struct {
 func newREPL(c *cluster, out io.Writer) *repl {
 	r := &repl{c: c, out: out, cmds: nil}
 	r.cmds = map[string]handler{
-		"kv put":           r.kvPut,
-		"kv delete":        r.kvDelete,
-		"kv get":           r.kvGet,
-		"kv list":          r.kvList,
-		"node kill":        r.onNode(r.c.Kill),
-		"node restart":     r.onNode(r.c.Restart),
-		"node status":      r.onNode(r.printStatus),
-		"node data":        r.onNode(r.printData),
-		"node log":         r.nodeLog,
+		"kv put":    r.kvPut,
+		"kv delete": r.kvDelete,
+		"kv get":    r.kvGet,
+		"kv list":   r.kvList,
+
+		"node kill":    r.onNode(r.c.Kill),
+		"node restart": r.onNode(r.c.Restart),
+		"node status":  r.onNode(r.printStatus),
+		"node data":    r.onNode(r.printData),
+		"node log":     r.nodeLog,
+
 		"cluster status":   r.forAll(r.printStatus),
 		"cluster leader":   r.clusterLeader,
 		"cluster diff":     r.clusterDiff,
 		"cluster transfer": r.clusterTransfer,
-		"help":             r.help,
-		"exit":             exit,
-		"quit":             exit,
+		"cluster seed":     r.clusterSeed,
+
+		"help": r.help,
+		"exit": exit,
 	}
 	return r
 }
@@ -137,7 +140,6 @@ func (r *repl) nodeOr(args []string, i int) (core.NodeID, error) {
 // propose runs cmd on the leader and prints the previous value. cmd gets a fresh ID;
 // Execute's retries resend the same bytes, so the state machine dedups them.
 func (r *repl) propose(ctx context.Context, cmd command) error {
-	cmd.ID = rand.Text()
 	old, err := r.c.Execute(ctx, cmd.encode())
 	if err == nil {
 		fmt.Fprintf(r.out, "old=%q\n", old)
@@ -152,7 +154,13 @@ func (r *repl) kvPut(ctx context.Context, args []string) error {
 	if len(args) != 2 {
 		return errors.New("usage: kv put <key> <value>")
 	}
-	return r.propose(ctx, command{Op: "put", Key: args[0], Value: []byte(args[1])})
+	cmd := command{
+		ID:    rand.Text(),
+		Op:    "put",
+		Key:   args[0],
+		Value: []byte(args[1]),
+	}
+	return r.propose(ctx, cmd)
 }
 
 // kvDelete: kv delete <key>.
@@ -160,7 +168,12 @@ func (r *repl) kvDelete(ctx context.Context, args []string) error {
 	if len(args) != 1 {
 		return errors.New("usage: kv delete <key>")
 	}
-	return r.propose(ctx, command{Op: "delete", Key: args[0]})
+	cmd := command{
+		ID:  rand.Text(),
+		Op:  "delete",
+		Key: args[0],
+	}
+	return r.propose(ctx, cmd)
 }
 
 // kvGet: kv get <key> [node].
@@ -238,7 +251,7 @@ func (r *repl) nodeLog(ctx context.Context, args []string) error {
 func entryString(e core.Entry) string {
 	var cmd command
 	if p, ok := e.Content.(core.EntryPropose); ok && json.Unmarshal(p.Data, &cmd) == nil {
-		return fmt.Sprintf("%d@%d %s %s=%q", e.Index, e.Term, cmd.Op, cmd.Key, cmd.Value)
+		return fmt.Sprintf("%d@%d %s %s %s=%q", e.Index, e.Term, cmd.ID, cmd.Op, cmd.Key, cmd.Value)
 	}
 	return e.String()
 }
@@ -282,6 +295,27 @@ func (r *repl) clusterTransfer(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Fprintf(r.out, "leader=%d\n", to)
+	return nil
+}
+
+// clusterSeed: cluster seed [count] (default 10).
+func (r *repl) clusterSeed(ctx context.Context, args []string) error {
+	n := 10
+	if len(args) > 1 {
+		return errors.New("usage: cluster seed [count]")
+	}
+	if len(args) == 1 {
+		var err error
+		n, err = strconv.Atoi(args[0])
+		if err != nil || n <= 0 {
+			return fmt.Errorf("invalid count %q", args[0])
+		}
+	}
+	for i := range n {
+		if err := r.kvPut(ctx, []string{fmt.Sprintf("key-%d", i), rand.Text()}); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

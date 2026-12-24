@@ -51,7 +51,7 @@ func (s *store) Get(_ context.Context, key string) ([]byte, error) {
 }
 
 // List implements [driver.Storage].
-func (s *store) List(_ context.Context, prefix string) ([]string, error) {
+func (s *store) List(_ context.Context) ([]string, error) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", s.dir, err)
@@ -65,9 +65,7 @@ func (s *store) List(_ context.Context, prefix string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("list %s: %w", e.Name(), err)
 		}
-		if strings.HasPrefix(key, prefix) {
-			keys = append(keys, key)
-		}
+		keys = append(keys, key)
 	}
 	return keys, nil
 }
@@ -77,23 +75,43 @@ func (s *store) Put(_ context.Context, key string, value []byte) error {
 	return writeAtomic(s.file(key), []byte(hex.EncodeToString(value)+"\n"))
 }
 
+// Delete implements [driver.Storage].
+func (s *store) Delete(ctx context.Context, key string) error {
+	err := os.Remove(s.file(key))
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("delete: %w", err)
+}
+
 // writeAtomic writes a temp file, syncs it, then renames it over path: rename is atomic,
 // so path is always the old content or the new one, never a mix.
 func writeAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	f, err := os.Create(tmp)
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
-		return fmt.Errorf("create %s: %w", tmp, err)
+		return fmt.Errorf("create temp for %s: %w", path, err)
 	}
-	defer f.Close()
+	tmp := f.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmp)
+		}
+	}()
 	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
 		return fmt.Errorf("write %s: %w", tmp, err)
 	}
 	if err := f.Sync(); err != nil {
+		_ = f.Close()
 		return fmt.Errorf("sync %s: %w", tmp, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("rename %s: %w", tmp, err)
 	}
+	renamed = true
 	return nil
 }

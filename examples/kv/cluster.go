@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -113,12 +114,20 @@ func (c *cluster) Restart(id core.NodeID) error {
 	if err != nil {
 		return err
 	}
-	machine, err := newStateMachine(c.fsmPath(id))
+	machine, err := newStateMachine(c.fsmPath(id), filepath.Join(c.dir, "snapshots"))
 	if err != nil {
 		return err
 	}
-	d, err := driver.New(id, c.peers, store, c.transport, machine,
-		driver.WithLogger(slog.Default()))
+	d, err := driver.New(
+		id,
+		c.peers,
+		store,
+		c.transport,
+		machine,
+		driver.WithLogger(slog.Default()),
+		driver.WithSnapshotThreshold(1024),
+		driver.WithSnapshotter(machine),
+	)
 	if err != nil {
 		return fmt.Errorf("restart %d: %w", id, err)
 	}
@@ -210,7 +219,7 @@ func (c *cluster) Transfer(ctx context.Context, to core.NodeID) error {
 
 // Data reads node id's state machine from disk (works while it is down).
 func (c *cluster) Data(id core.NodeID) (*stateMachine, error) {
-	return newStateMachine(c.fsmPath(id))
+	return newStateMachine(c.fsmPath(id), filepath.Join(c.dir, "snapshots"))
 }
 
 // Segments reads node id's journal segments from disk, in order (works while it is down).
@@ -219,13 +228,16 @@ func (c *cluster) Segments(ctx context.Context, id core.NodeID) ([]core.Persist,
 	if err != nil {
 		return nil, err
 	}
-	keys, err := store.List(ctx, "seg_") // driver's segment prefix
+	keys, err := store.List(ctx) // driver's segment prefix
 	if err != nil {
 		return nil, err
 	}
 	slices.Sort(keys) // fixed-width hex: lexical = numeric
 	segs := make([]core.Persist, 0, len(keys))
 	for _, key := range keys {
+		if !strings.Contains(key, "seg_") {
+			continue
+		}
 		b, err := store.Get(ctx, key)
 		if err != nil {
 			return nil, err
