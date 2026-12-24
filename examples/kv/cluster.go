@@ -125,7 +125,7 @@ func (c *cluster) Restart(id core.NodeID) error {
 		c.transport,
 		machine,
 		driver.WithLogger(slog.Default()),
-		driver.WithSnapshotThreshold(1024),
+		driver.WithSnapshotThreshold(4096),
 		driver.WithSnapshotter(machine),
 	)
 	if err != nil {
