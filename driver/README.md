@@ -29,16 +29,18 @@ Only the event loop accesses the Raft core. It batches queued inputs and persist
 | `New(id, peers, storage, transport, machine, opts...)` | Restore and start a `*D`.                                                     |
 | `D.Execute(ctx, command)`                              | Replicate, apply and return the local result. No automatic leader forwarding. |
 | `D.Deliver(ctx, payload)`                              | Receive peer traffic from your transport.                                     |
+| `D.Transfer(ctx, to)`                                  | Ask the leader to hand leadership to `to`; returns once queued.               |
 | `D.Status()`                                           | Read the local durable-state view; it may be stale.                           |
 | `D.Done()` / `D.Stop()`                                | Observe shutdown / stop, wait and return any fatal error.                     |
 
 Adapters:
 
-- `Storage`: `Put`, `Get`, `List`. Writes must be atomic and durable.
+- `Storage`: `Put`, `Get`, `Delete`, `List`. `Put` and `Delete` must be atomic and durable.
 - `Transport`: `Send`. Route bytes to the peer's `Deliver`, honor deadlines and authenticate peers.
 - `StateMachine`: `LastApplied`, `Apply`. Apply deterministically; persist the applied index atomically with its effects. Business failures belong in the result, not the returned error.
+- `Snapshotter` (optional): `Snapshot`, `Restore`. Enables log compaction and snapshot installation.
 
-Options: `WithTickInterval` (default `100ms`), `WithSendTimeout` (`150ms`), `WithLogger` (discard). `DecodeSegment` decodes a stored segment, for tools that inspect Storage. Codecs live in `internal/codec`.
+Options: `WithTickInterval` (default `100ms`), `WithSendTimeout` (`250ms`), `WithSnapshotter` (none), `WithSnapshotThreshold` (`64 MiB`), `WithLogger` (discard). `DecodeSegment` decodes a stored segment, for tools that inspect Storage. Codecs live in `driver/codec`.
 
 **Retries:** `NotLeaderError` (with a leader hint) and `ErrProposalLost` are safe to retry. Other errors, including cancellation, leave the outcome unknown: the command may still be applied.
 
