@@ -51,6 +51,9 @@ func checkOrder(out []core.Output) error {
 			if proposals > 1 {
 				return fmt.Errorf("output %d: several ProposalResult", i)
 			}
+
+		default:
+			continue
 		}
 	}
 	return nil

@@ -32,8 +32,6 @@ func EncodeFrame(f Frame) []byte {
 	//   body by kind:
 	//
 	//     1 envelope (see appendEnvelope)
-	//     2 chunk    (see appendChunk)
-	//     3 ack      (see appendAck)
 	//
 	// CRC32C covers all preceding bytes.
 	var b []byte

@@ -2,7 +2,6 @@ package core
 
 import (
 	"slices"
-	"unsafe"
 )
 
 // raftLog stores contiguous entries after a snapshot covering [1, snapshotIndex].
@@ -194,11 +193,14 @@ func (l *raftLog) takeWritten() []Entry {
 }
 
 func (l *raftLog) size() uint64 {
-	size := uint64(len(l.entries)) * uint64(unsafe.Sizeof(Entry{}))
+	sizeEntry := 32 // byte size of Entry{}
+	size := uint64(len(l.entries)) * uint64(sizeEntry)
 	for i := range l.entries {
 		switch data := l.entries[i].Content.(type) {
 		case EntryPropose:
 			size += uint64(len(data.Data))
+		default:
+			continue
 		}
 	}
 	return size

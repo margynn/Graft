@@ -64,10 +64,14 @@ type Snapshotter interface {
 	// a newer one replaces it, as a lagging follower may Restore it at any time.
 	Snapshot(ctx context.Context) (core.Index, error)
 
-	// Restore replaces the StateMachine's state with a snapshot covering index or later,
-	// fetched from peer from (a hint: usually the leader; None when unknown) or from any
-	// other source. It must be atomic: afterwards LastApplied returns the snapshot's
-	// index, never a partial state. It may take long and must honor ctx. An error is
-	// fatal: the node stops and Restore is retried on restart.
+	// Restore replaces the StateMachine's state with the snapshot at exactly index (not a
+	// later one: the log adopts index with the leader's term for it), fetched from peer
+	// from (a hint: usually the leader; None when unknown) or from any other source. It
+	// must be atomic: afterwards LastApplied returns index, never a partial state. It may
+	// take long and must honor ctx.
+	//
+	// An error is not fatal: the node drops this snapshot and waits for the leader to
+	// offer one again, possibly newer. Only at startup (log compacted past LastApplied)
+	// is an error fatal: New fails.
 	Restore(ctx context.Context, from core.NodeID, index core.Index) error
 }

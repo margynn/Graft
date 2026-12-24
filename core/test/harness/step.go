@@ -97,6 +97,8 @@ func (c *C) apply(id core.NodeID, out []core.Output) error {
 			//   - feed core.Restored back after a random delay, randomly Success or not;
 			//   - on Success, advance the simulated applied index to e.Index;
 			//   - add a liveness check: a restoring follower eventually catches up.
+		case *core.Snapshot:
+			// todo
 		}
 	}
 	return nil

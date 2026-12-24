@@ -198,8 +198,7 @@ func (d *D) Deliver(ctx context.Context, payload []byte) error {
 		d.log.Warn("invalid payload dropped", slog.Any("err", err))
 		return fmt.Errorf("driver: deliver: %w", err)
 	}
-	switch f := f.(type) {
-	case *codec.Envelope:
+	if f, ok := f.(*codec.Envelope); ok {
 		return d.submit(ctx, "deliver", &core.Receive{Envelope: f.Envelope})
 	}
 	return nil

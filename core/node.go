@@ -87,7 +87,7 @@ func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
 	if err := o.validateRestore(); err != nil {
 		return nil, err
 	}
-	return &Node{s: newNodeState(id, peers, o)}, nil
+	return &Node{s: newNodeState(id, peers, &o)}, nil
 }
 
 // validateMembers checks id is not None and peers holds distinct ids, none None or id.
@@ -190,10 +190,11 @@ type volatileState struct {
 }
 
 // newNodeState returns a follower at term 0. seed makes timeouts deterministic.
-func newNodeState(id NodeID, peers []NodeID, opts options) *nodeState {
+// opts is only read.
+func newNodeState(id NodeID, peers []NodeID, opts *options) *nodeState {
 	var maxBytePerMsg uint64 = 32 << 10 // 32 Kib
-	if opts.maxBytePerMsg == 0 {
-		opts.maxBytePerMsg = maxBytePerMsg
+	if opts.maxBytePerMsg != 0 {
+		maxBytePerMsg = opts.maxBytePerMsg
 	}
 	n := &nodeState{
 		id:    id,
@@ -220,7 +221,7 @@ func newNodeState(id NodeID, peers []NodeID, opts options) *nodeState {
 		lead:            None,
 		elapsed:         0,
 		electionTimeout: 0,
-		maxBytePerMsg:   opts.maxBytePerMsg,
+		maxBytePerMsg:   maxBytePerMsg,
 		snapshotBytes:   opts.snapshotBytes,
 	}
 	n.resetTimer()

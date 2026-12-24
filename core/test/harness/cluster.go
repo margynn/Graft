@@ -172,7 +172,7 @@ func (c *C) Compact(id core.NodeID) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.step(id, &core.Snapshotted{Index: m.commit})
+	_, err = c.step(id, &core.Snapshotted{Index: m.commit, Success: true})
 	return err
 }
 
