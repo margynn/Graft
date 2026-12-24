@@ -42,7 +42,8 @@ func checkOrder(out []core.Output) error {
 			sent = true
 
 		case *core.Commit:
-			if i != len(out)-1 {
+			_, trailingSnapshot := out[len(out)-1].(*core.Snapshot)
+			if i != len(out)-1 && (i != len(out)-2 || !trailingSnapshot) {
 				return fmt.Errorf("output %d: Commit not last of %d", i, len(out))
 			}
 

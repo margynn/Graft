@@ -33,10 +33,8 @@ func (c *C) Tick() error {
 		if _, err := c.step(id, &core.Tick{}); err != nil {
 			return err
 		}
-		if c.chance(10) {
-			if err := c.Compact(id); err != nil {
-				return err
-			}
+		if err := c.completeIO(id); err != nil {
+			return err
 		}
 	}
 	if err := c.deliver(); err != nil {
@@ -76,6 +74,7 @@ func (c *C) apply(id core.NodeID, out []core.Output) error {
 			if err := c.persist(m, *e, isLeader); err != nil {
 				return err
 			}
+
 		case *core.Commit:
 			if err := c.checkCommit(m, e.Index); err != nil {
 				return err
@@ -84,21 +83,49 @@ func (c *C) apply(id core.NodeID, out []core.Output) error {
 				return err
 			}
 			m.commit = e.Index
+
 		case *core.Send:
 			if err := checkSend(id, e); err != nil {
 				return err
 			}
 			c.send(e)
+
 		case *core.ProposalResult:
 			// returned to the caller
+
 		case *core.Restore:
-			// TODO(restore): not simulated yet, so a follower that gets a snapshot stays
-			// stuck in restoring and the fuzz still passes (no safety violation). Do:
-			//   - feed core.Restored back after a random delay, randomly Success or not;
-			//   - on Success, advance the simulated applied index to e.Index;
-			//   - add a liveness check: a restoring follower eventually catches up.
+			if m.restoring != nil {
+				return fmt.Errorf("restore already in flight (at %d)", m.restoring.Index)
+			}
+			m.restoring = e
+
 		case *core.Snapshot:
-			// todo
+			if m.snapshotting {
+				return fmt.Errorf("snapshot already in flight")
+			}
+			m.snapshotting = true
+		}
+	}
+	return nil
+}
+
+// completeIO finishes in-flight snapshot/restore work after a random delay,
+// occasionally failing to exercise retry paths.
+func (c *C) completeIO(id core.NodeID) error {
+	m := c.nodes[id]
+	if m.snapshotting && c.chance(50) {
+		m.snapshotting = false
+		ok := c.chance(80)
+		if _, err := c.step(id, &core.Snapshotted{Index: m.commit, Success: ok}); err != nil {
+			return err
+		}
+	}
+	if m.restoring != nil && c.chance(50) {
+		idx := m.restoring.Index
+		m.restoring = nil
+		ok := c.chance(80)
+		if _, err := c.step(id, &core.Restored{Index: idx, Success: ok}); err != nil {
+			return err
 		}
 	}
 	return nil

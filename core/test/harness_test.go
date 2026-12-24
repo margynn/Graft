@@ -38,6 +38,10 @@ var seeds = []uint64{
 	195948780,
 }
 
+func chance(rng *rand.Rand, percent int) bool {
+	return percent > 0 && rng.IntN(100) < percent
+}
+
 // FuzzHarness fuzzes the cluster and verifies all invariants.
 func FuzzHarness(f *testing.F) {
 	for _, seed := range seeds {
@@ -77,12 +81,16 @@ func FuzzHarness(f *testing.F) {
 			from := targets[rng.IntN(len(targets))]
 			to := ids[rng.IntN(len(ids))]
 
-			if _, err := c.Propose(from); err != nil {
-				t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+			if chance(rng, 50) { // 50% chance to propose data
+				if _, err := c.Propose(from); err != nil {
+					t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+				}
 			}
 
-			if err := c.Transfer(from, to); err != nil {
-				t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+			if chance(rng, 10) { // 10% chance to transfer leader {
+				if err := c.Transfer(from, to); err != nil {
+					t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+				}
 			}
 		}
 

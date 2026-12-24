@@ -34,9 +34,11 @@ type C struct {
 }
 
 type member struct {
-	raft   *core.Node // nil: crashed
-	commit core.Index
-	disk   disk
+	raft         *core.Node // nil: crashed
+	commit       core.Index
+	disk         disk
+	snapshotting bool
+	restoring    *core.Restore
 }
 
 // up reports whether the node is running.
@@ -73,13 +75,16 @@ func New(n int, opts ...Option) (*C, error) {
 			peers(c.ids, id),
 			core.WithSeed(o.seed),
 			core.WithMaxBytePerMsg(64),
+			core.WithSnapshotThreshold(256),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("node %d: %w", id, err)
 		}
 		c.nodes[id] = &member{
-			raft:   node,
-			commit: 0,
+			raft:         node,
+			commit:       0,
+			snapshotting: false,
+			restoring:    nil,
 			disk: disk{
 				state: core.Persist{
 					Term:          0,
@@ -165,16 +170,6 @@ func (c *C) Leaders() []core.NodeID {
 
 // Installs returns how many InstallSnapshot were sent.
 func (c *C) Installs() int { return c.installs }
-
-// Compact compacts id's log up to its commit index (the harness applies on commit).
-func (c *C) Compact(id core.NodeID) error {
-	m, err := c.live(id)
-	if err != nil {
-		return err
-	}
-	_, err = c.step(id, &core.Snapshotted{Index: m.commit, Success: true})
-	return err
-}
 
 // Propose submits a random command to id and returns its result, or ErrCrashed.
 func (c *C) Propose(id core.NodeID) (*core.ProposalResult, error) {

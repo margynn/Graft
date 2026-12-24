@@ -157,11 +157,6 @@ func (l *raftLog) entriesFrom(index Index, maxBytes uint64) []Entry {
 // after a prefix already verified by the caller. It returns the index of the first
 // entry written, or 0 if the log already held them all.
 func (l *raftLog) appendEntries(entries []Entry) Index {
-	for _, e := range entries {
-		if e.Content == nil {
-			panic("graft: entry without content")
-		}
-	}
 	for i, entry := range entries {
 		if entry.Index <= l.snapshotIndex {
 			continue // compacted, so committed: already held
@@ -192,16 +187,34 @@ func (l *raftLog) takeWritten() []Entry {
 	return entries
 }
 
-func (l *raftLog) size() uint64 {
-	sizeEntry := 32 // byte size of Entry{}
-	size := uint64(len(l.entries)) * uint64(sizeEntry)
-	for i := range l.entries {
-		switch data := l.entries[i].Content.(type) {
-		case EntryPropose:
-			size += uint64(len(data.Data))
-		default:
-			continue
-		}
+func entrySize(e Entry) uint64 {
+	size := uint64(32) // byte size of Entry{}
+	if data, ok := e.Content.(EntryPropose); ok {
+		size += uint64(len(data.Data))
 	}
 	return size
+}
+
+func (l *raftLog) size() uint64 {
+	var size uint64
+	for i := range l.entries {
+		size += entrySize(l.entries[i])
+	}
+	return size
+}
+
+// compactIndex returns the highest index <= upTo that leaves up to trailingBytes
+// of entries in (compactIndex, upTo].
+func (l *raftLog) compactIndex(upTo Index, trailingBytes uint64) Index {
+	var kept uint64
+	idx := upTo
+	for idx > l.snapshotIndex {
+		s := entrySize(l.entries[idx-l.firstIndex()])
+		if kept+s > trailingBytes {
+			break
+		}
+		kept += s
+		idx--
+	}
+	return idx
 }

@@ -40,6 +40,7 @@ func (c *C) manual() error {
 func (c *C) crash(id core.NodeID) {
 	m := c.nodes[id]
 	m.raft, m.commit = nil, 0
+	m.snapshotting, m.restoring = false, nil
 }
 
 func (c *C) restart(id core.NodeID) error {

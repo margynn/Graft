@@ -51,7 +51,11 @@ func (n *nodeState) onSnapshotted(m *Snapshotted) []Output {
 	if m.Index > n.volatile.commitIndex {
 		return nil // safety: cannot compact uncommitted
 	}
-	n.persistent.log.compact(m.Index)
+	idx := n.persistent.log.compactIndex(m.Index, n.snapshotBytes/4)
+	if idx <= n.persistent.log.snapshotIndex {
+		return nil
+	}
+	n.persistent.log.compact(idx)
 	return nil
 }
 
