@@ -16,20 +16,20 @@ const (
 type Option func(*options)
 
 type options struct {
-	tickInterval             time.Duration
-	sendTimeout              time.Duration
-	compactionThresholdBytes uint64
-	snapshotter              Snapshotter
-	logger                   *slog.Logger
+	tickInterval      time.Duration
+	sendTimeout       time.Duration
+	snapshotter       Snapshotter
+	snapshotThreshold uint64 // log bytes that trigger a Snapshot; used only with a snapshotter
+	logger            *slog.Logger
 }
 
 func defaults() options {
 	return options{
-		tickInterval:             100 * time.Millisecond,
-		sendTimeout:              250 * time.Millisecond,
-		compactionThresholdBytes: 64 << 20, // 64 MiB
-		snapshotter:              nil,
-		logger:                   slog.New(slog.DiscardHandler),
+		tickInterval:      100 * time.Millisecond,
+		sendTimeout:       250 * time.Millisecond,
+		snapshotter:       nil,
+		snapshotThreshold: 64 << 20, // 64 MiB
+		logger:            slog.New(slog.DiscardHandler),
 	}
 }
 
@@ -55,6 +55,9 @@ func WithSnapshotter(s Snapshotter) Option {
 	return func(o *options) { o.snapshotter = s }
 }
 
-func WithCompactionThresholdBytes(n uint64) Option {
-	return func(o *options) { o.compactionThresholdBytes = n }
+// WithSnapshotThreshold sets the log size, in bytes, past which the node asks the
+// Snapshotter for a snapshot (see core.WithSnapshotThreshold). Default: 64 MiB. Ignored
+// without WithSnapshotter.
+func WithSnapshotThreshold(bytes uint64) Option {
+	return func(o *options) { o.snapshotThreshold = bytes }
 }

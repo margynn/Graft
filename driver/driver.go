@@ -72,12 +72,14 @@ func New(
 	if i := slices.Index(peers, id); i >= 0 {
 		peers = slices.Delete(slices.Clone(peers), i, i+1)
 	}
-	node, err := core.NewNode(
-		id,
-		peers,
+	nodeOpts := []core.Option{
 		core.WithState(state),
 		core.WithAppliedIndex(index),
-	)
+	}
+	if o.snapshotter != nil { // without one, the core never asks for a Snapshot
+		nodeOpts = append(nodeOpts, core.WithSnapshotThreshold(o.snapshotThreshold))
+	}
+	node, err := core.NewNode(id, peers, nodeOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("node: %w", err)
 	}
@@ -86,8 +88,12 @@ func New(
 	proposec := make(chan proposal, inboxSize)
 	reqc := make(chan core.Input, inboxSize)
 	applyc := make(chan commitBatch, applySize)
-	snapshotc := make(chan core.Index, 1) // applier -> loop, one snapshot in flight
-	restorec := make(chan core.Restore, inboxSize)
+
+	// Applier channels. The core has at most one Snapshot and one Restore in flight, so
+	// with these capacities neither the loop nor the applier ever blocks on them.
+	requests := make(chan core.Output, 2) // loop -> applier: Snapshot, Restore
+	replies := make(chan core.Input, 2)   // applier -> loop: Snapshotted, Restored
+
 	status := &atomic.Pointer[core.Status]{}
 	initial := node.Status()
 	status.Store(&initial)
@@ -110,13 +116,8 @@ func New(
 		reqc:     reqc,
 		proposec: proposec,
 		applyc:   applyc,
-		restorec: restorec,
-		compaction: compaction{
-			enabled:   o.snapshotter != nil,
-			running:   false,
-			threshold: o.compactionThresholdBytes,
-			ready:     snapshotc,
-		},
+		requests: requests,
+		replies:  replies,
 		nextID:   0,
 		inflight: make(map[uint64]proposal),
 		pending:  make(map[core.Index]waiter),
@@ -133,8 +134,8 @@ func New(
 		snapshotter: o.snapshotter,
 		applyc:      applyc,
 		applied:     index,
-		restorec:    restorec,
-		out:         reqc,
+		requests:    requests,
+		replies:     replies,
 		log:         d.log,
 	}
 

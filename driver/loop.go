@@ -17,11 +17,14 @@ type loop struct {
 	status  *atomic.Pointer[core.Status] // read by D.Status
 	tick    time.Duration
 
-	reqc       <-chan core.Input
-	proposec   <-chan proposal
-	restorec   chan<- core.Restore
-	applyc     chan<- commitBatch
-	compaction compaction
+	reqc     <-chan core.Input
+	proposec <-chan proposal
+
+	// To and from the applier: committed batches, and the core's Snapshot and Restore
+	// requests (one at a time each), answered on replies.
+	applyc   chan<- commitBatch
+	requests chan<- core.Output // Snapshot, Restore
+	replies  <-chan core.Input  // Snapshotted, Restored
 
 	nextID   uint64
 	inflight map[uint64]proposal   // waiting for ProposalResult, by ID
@@ -30,13 +33,6 @@ type loop struct {
 	sender  sender
 	sending map[core.NodeID]chan struct{}     // per-peer semaphore, created on first send
 	spawn   func(func(context.Context) error) // the driver's: tracked by its WaitGroup
-}
-
-type compaction struct {
-	enabled   bool
-	running   bool
-	threshold uint64
-	ready     <-chan core.Index
 }
 
 type waiter struct {
@@ -61,12 +57,7 @@ func (l *loop) run(ctx context.Context) error {
 			in = req
 		case p := <-l.proposec:
 			in = l.propose(p)
-		case idx := <-l.compaction.ready:
-			l.compaction.running = false
-			if idx == 0 {
-				continue
-			}
-			in = &core.Compact{Index: idx}
+		case in = <-l.replies:
 		case <-ctx.Done():
 			return nil
 		}
@@ -101,60 +92,63 @@ func (l *loop) propose(p proposal) core.Input {
 }
 
 // step steps the Node over inputs, makes the resulting state durable with one write,
-// then performs the outputs. Nothing leaves the loop before the write (Figure 2).
+// then performs the outputs in phases, one kind each, in emission order within a kind.
+// Nothing leaves the loop before the write (Figure 2).
 func (l *loop) step(ctx context.Context, inputs []core.Input) error {
-	out := l.collect(inputs)
-	if out.persist != nil {
-		if err := l.journal.write(ctx, *out.persist); err != nil {
+	outs := make([]core.Output, 0, len(inputs))
+	for _, in := range inputs {
+		outs = append(outs, l.node.Step(in)...)
+	}
+
+	// 1. Persist: one write for the whole batch.
+	var persist *core.Persist
+	each(outs, func(p *core.Persist) {
+		if persist == nil { // once: later Persists merge into it
+			persist = &core.Persist{
+				Term:          0,
+				VotedFor:      core.None,
+				SnapshotIndex: 0,
+				SnapshotTerm:  0,
+				Entries:       nil,
+			}
+		}
+		mergePersist(persist, *p)
+	})
+	if persist != nil {
+		if err := l.journal.write(ctx, *persist); err != nil {
 			return err
 		}
 	}
 	l.publishStatus()
-	for _, s := range out.sends {
-		l.onSend(s.Envelope)
-	}
-	for _, r := range out.results {
-		l.onProposalResult(r)
-	}
-	if out.restore != nil {
-		l.restorec <- *out.restore // capacity 1: never blocks
-	}
-	for _, c := range out.commits {
-		l.onCommit(ctx, c.Entries)
-	}
+
+	// 2. Then everything else, now that it is durable.
+	each(outs, l.onProposalResult)
+	each(outs, func(s *core.Send) { l.onSend(s.Envelope) })
+	each(outs, func(c *core.Commit) { l.onCommit(ctx, c.Entries) })
+	each(outs, func(r *core.Restore) { l.requests <- r })
+	each(outs, func(s *core.Snapshot) { l.requests <- s })
 	return nil
 }
 
-// stepOutputs is a batch's outputs, sorted by kind and in emission order.
-type stepOutputs struct {
-	persist *core.Persist // merged: one write per batch
-	sends   []*core.Send
-	results []*core.ProposalResult
-	commits []*core.Commit
-	restore *core.Restore // at most one: the core restores one snapshot at a time
-}
-
-// collect steps every input and sorts the outputs.
-func (l *loop) collect(inputs []core.Input) stepOutputs {
-	var out stepOutputs
-	for _, in := range inputs {
-		for _, o := range l.node.Step(in) {
-			switch o := o.(type) {
-			case *core.Persist:
-				out.persist = &core.Persist{}
-				mergePersist(out.persist, *o)
-			case *core.Send:
-				out.sends = append(out.sends, o)
-			case *core.ProposalResult:
-				out.results = append(out.results, o)
-			case *core.Commit:
-				out.commits = append(out.commits, o)
-			case *core.Restore:
-				out.restore = o
-			}
+// each calls fn on every output of type T, in emission order.
+func each[T core.Output](outs []core.Output, fn func(T)) {
+	for _, o := range outs {
+		if t, ok := o.(T); ok {
+			fn(t)
 		}
 	}
-	return out
+}
+
+// handled lists every Output kind step performs. Never called: it exists for the
+// gochecksumtype linter, which fails when the core adds a kind, so step cannot drop it
+// silently. Add a phase to step, then the kind here.
+var _ = handled
+
+func handled(o core.Output) {
+	switch o.(type) {
+	case *core.Persist, *core.Send, *core.ProposalResult, *core.Commit,
+		*core.Restore, *core.Snapshot:
+	}
 }
 
 // publishStatus exposes the node's status to D.Status, only if it changed.
@@ -206,17 +200,9 @@ func (l *loop) onSend(env core.Envelope) {
 }
 
 func (l *loop) onCommit(ctx context.Context, entries []core.Entry) {
-	createSnapshot := false
-	if l.compaction.enabled &&
-		!l.compaction.running &&
-		l.status.Load().LogBytes > l.compaction.threshold {
-		l.compaction.running = true
-		createSnapshot = true
-	}
 	b := commitBatch{
-		entries:  entries,
-		snapshot: createSnapshot,
-		results:  nil,
+		entries: entries,
+		results: nil,
 	}
 	for _, e := range entries {
 		wait, ok := l.pending[e.Index]
