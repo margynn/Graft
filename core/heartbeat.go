@@ -1,0 +1,95 @@
+package core
+
+// heartbeat sends AppendEntries to every peer, replicating missing entries and
+// asserting leadership (§5.2, §5.3).
+func (n *nodeState) heartbeat() []Output {
+	l, ok := n.role.(*leader)
+	if !ok {
+		return nil // no longer leader
+	}
+	out := make([]Output, 0, n.peers.len())
+	for _, p := range n.peers.all() {
+		out = append(out, n.sendAppendEntries(p, l.nextIndex[p]))
+	}
+	return out
+}
+
+// sendAppendEntries builds a replication request starting at next for one peer.
+func (n *nodeState) sendAppendEntries(to NodeID, next Index) Output {
+	if next == 0 || next > n.persistent.log.lastIndex()+1 {
+		panic("graft: follower nextIndex out of bounds")
+	}
+	if next <= n.persistent.log.snapshotIndex { // entry next is compacted
+		return n.send(to, &InstallSnapshot{
+			Term:              n.persistent.currentTerm,
+			LeaderID:          n.id,
+			LastIncludedIndex: n.persistent.log.snapshotIndex,
+			LastIncludedTerm:  n.persistent.log.snapshotTerm,
+		})
+	}
+	prev := next - 1
+	message := AppendEntries{
+		Entries:      n.persistent.log.entriesFrom(next, n.maxBytePerMsg),
+		Term:         n.persistent.currentTerm,
+		PrevLogIndex: prev,
+		PrevLogTerm:  n.persistent.log.termAt(prev),
+		LeaderCommit: n.volatile.commitIndex,
+	}
+	if !message.hasContiguousEntries() {
+		panic("graft: leader has non contiguous log entries")
+	}
+	return n.send(to, &message)
+}
+
+// onAppendEntries handles heartbeats and replication alike (§5.3): first recognize the
+// leader, then process the log.
+func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
+	// 1. Leader: reject a stale one, otherwise follow it (§5.2).
+	if m.Term < n.persistent.currentTerm {
+		return []Output{
+			n.send(from, &AppendEntriesResponse{
+				Term:          n.persistent.currentTerm,
+				Success:       false,
+				MatchIndex:    0,
+				ConflictTerm:  0,
+				ConflictIndex: 0,
+			}),
+		}
+	}
+	// Same term as ours (onReceive already stepped down on higher terms): the sender is
+	// the legitimate leader. Candidates give up; everyone records it and resets the timer.
+	n.becomeFollower(m.Term, from)
+
+	// 2. Log: consistency check, append, commit.
+	resp := n.appendEntries(m)
+	return []Output{n.send(from, &resp)}
+}
+
+// onAppendEntriesResponse advances replication and commit progress. Any response
+// from a peer in the current term counts for CheckQuorum, including a rejection.
+func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesResponse) []Output {
+	l, ok := n.replyingLeader(from, m.Term)
+	if !ok {
+		return nil
+	}
+
+	if m.Success {
+		n.confirm(l, from, m.MatchIndex)
+		if from == l.transferee { // Retry transfer when matchIndex equals lastIndex
+			return n.maybeSendTimeoutNow(l)
+		}
+		return nil
+	}
+
+	// Fast backoff: the leader turns the follower's hint into a retry index using its
+	// own log (retryIndex), then backoff clamps it to safe bounds. A rejection
+	// without hint (ConflictIndex 0) falls back to just after the confirmed prefix.
+	var out []Output
+	retry := n.persistent.log.retryIndex(m.ConflictIndex, m.ConflictTerm)
+	if l.backoff(from, retry) {
+		// Retry only after a real backoff, avoiding a rejection loop at the
+		// lower bound. Delayed rejections may cause redundant retransmission.
+		out = append(out, n.sendAppendEntries(from, l.nextIndex[from]))
+	}
+	return out
+}

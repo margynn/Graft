@@ -1,0 +1,227 @@
+package codec
+
+import (
+	"encoding/binary"
+	"fmt"
+
+	"github.com/margynn/graft/core"
+)
+
+// Envelope carries a core message.
+type Envelope struct{ core.Envelope }
+
+// appendEnvelope appends env, without checksum.
+func appendEnvelope(b []byte, env core.Envelope) []byte {
+	// Wire format:
+	//
+	//   envelope = type:u8 (MessageType)
+	//            | from:uvarint
+	//            | to:uvarint
+	//            | body
+	//
+	//   bool = u8 (0 = false, 1 = true)
+	//
+	//   body by message type:
+	//
+	//     RequestVote / PreVote
+	//       term:uvarint
+	//       lastLogIndex:uvarint
+	//       lastLogTerm:uvarint
+	//
+	//     RequestVoteResponse / PreVoteResponse
+	//       term:uvarint
+	//       voteGranted:bool
+	//
+	//     AppendEntries
+	//       term:uvarint
+	//       prevLogIndex:uvarint
+	//       prevLogTerm:uvarint
+	//       leaderCommit:uvarint
+	//       entries (see appendEntries)
+	//
+	//     AppendEntriesResponse
+	//       term:uvarint
+	//       success:bool
+	//       matchIndex:uvarint
+	//       conflictTerm:uvarint
+	//       conflictIndex:uvarint
+	//
+	//     TimeoutNow
+	//       term:uvarint
+	//
+	//     InstallSnapshot
+	//       term:uvarint
+	//       leaderID:uvarint
+	//       lastIncludedIndex:uvarint
+	//       lastIncludedTerm:uvarint
+	//
+	//     InstallSnapshotResponse
+	//       term:uvarint
+	//       lastIncludedIndex:uvarint
+
+	if env.Message == nil {
+		panic("codec: encode envelope without message")
+	}
+	b = append(b, byte(env.Message.Type()))
+	b = binary.AppendUvarint(b, uint64(env.From))
+	b = binary.AppendUvarint(b, uint64(env.To))
+
+	switch m := env.Message.(type) {
+	case *core.RequestVote:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = binary.AppendUvarint(b, uint64(m.LastLogIndex))
+		b = binary.AppendUvarint(b, uint64(m.LastLogTerm))
+
+	case *core.RequestVoteResponse:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = appendBool(b, m.VoteGranted)
+
+	case *core.PreVote:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = binary.AppendUvarint(b, uint64(m.LastLogIndex))
+		b = binary.AppendUvarint(b, uint64(m.LastLogTerm))
+
+	case *core.PreVoteResponse:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = appendBool(b, m.VoteGranted)
+
+	case *core.AppendEntries:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = binary.AppendUvarint(b, uint64(m.PrevLogIndex))
+		b = binary.AppendUvarint(b, uint64(m.PrevLogTerm))
+		b = binary.AppendUvarint(b, uint64(m.LeaderCommit))
+		b = appendEntries(b, m.Entries)
+
+	case *core.AppendEntriesResponse:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = appendBool(b, m.Success)
+		b = binary.AppendUvarint(b, uint64(m.MatchIndex))
+		b = binary.AppendUvarint(b, uint64(m.ConflictTerm))
+		b = binary.AppendUvarint(b, uint64(m.ConflictIndex))
+
+	case *core.TimeoutNow:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+
+	case *core.InstallSnapshot:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = binary.AppendUvarint(b, uint64(m.LeaderID))
+		b = binary.AppendUvarint(b, uint64(m.LastIncludedIndex))
+		b = binary.AppendUvarint(b, uint64(m.LastIncludedTerm))
+
+	case *core.InstallSnapshotResponse:
+		b = binary.AppendUvarint(b, uint64(m.Term))
+		b = binary.AppendUvarint(b, uint64(m.LastIncludedIndex))
+
+	default:
+		panic(fmt.Sprintf("codec: encode unknown message %T", m))
+	}
+	return b
+}
+
+// decodeEnvelope decodes an envelope (see appendEnvelope) and advances b past it. It
+// panics on invalid input.
+func decodeEnvelope(b *[]byte) core.Envelope {
+	msgType := core.MessageType(u8(b))
+	from := uvarint(b)
+	to := uvarint(b)
+
+	var message core.Message
+	switch msgType {
+	case core.MsgRequestVote:
+		term := uvarint(b)
+		lastLogIndex := uvarint(b)
+		lastLogTerm := uvarint(b)
+		message = &core.RequestVote{
+			Term:         core.Term(term),
+			LastLogIndex: core.Index(lastLogIndex),
+			LastLogTerm:  core.Term(lastLogTerm),
+		}
+
+	case core.MsgRequestVoteResponse:
+		term := uvarint(b)
+		voteGranted := boolean(b)
+		message = &core.RequestVoteResponse{
+			Term:        core.Term(term),
+			VoteGranted: voteGranted,
+		}
+
+	case core.MsgPreVote:
+		term := uvarint(b)
+		lastLogIndex := uvarint(b)
+		lastLogTerm := uvarint(b)
+		message = &core.PreVote{
+			Term:         core.Term(term),
+			LastLogIndex: core.Index(lastLogIndex),
+			LastLogTerm:  core.Term(lastLogTerm),
+		}
+
+	case core.MsgPreVoteResponse:
+		term := uvarint(b)
+		voteGranted := boolean(b)
+		message = &core.PreVoteResponse{
+			Term:        core.Term(term),
+			VoteGranted: voteGranted,
+		}
+
+	case core.MsgAppendEntries:
+		term := uvarint(b)
+		prevLogIndex := uvarint(b)
+		prevLogTerm := uvarint(b)
+		leaderCommit := uvarint(b)
+		entries := decodeEntries(b)
+		message = &core.AppendEntries{
+			Term:         core.Term(term),
+			PrevLogIndex: core.Index(prevLogIndex),
+			PrevLogTerm:  core.Term(prevLogTerm),
+			LeaderCommit: core.Index(leaderCommit),
+			Entries:      entries,
+		}
+
+	case core.MsgAppendEntriesResponse:
+		term := uvarint(b)
+		success := boolean(b)
+		matchIndex := uvarint(b)
+		conflictTerm := uvarint(b)
+		conflictIndex := uvarint(b)
+		message = &core.AppendEntriesResponse{
+			Term:          core.Term(term),
+			Success:       success,
+			MatchIndex:    core.Index(matchIndex),
+			ConflictTerm:  core.Term(conflictTerm),
+			ConflictIndex: core.Index(conflictIndex),
+		}
+
+	case core.MsgTimeoutNow:
+		term := uvarint(b)
+		message = &core.TimeoutNow{Term: core.Term(term)}
+
+	case core.MsgInstallSnapshot:
+		term := uvarint(b)
+		leaderID := uvarint(b)
+		lastIncludedIndex := uvarint(b)
+		lastIncludedTerm := uvarint(b)
+		message = &core.InstallSnapshot{
+			Term:              core.Term(term),
+			LeaderID:          core.NodeID(leaderID),
+			LastIncludedIndex: core.Index(lastIncludedIndex),
+			LastIncludedTerm:  core.Term(lastIncludedTerm),
+		}
+
+	case core.MsgInstallSnapshotResponse:
+		term := uvarint(b)
+		lastIncludedIndex := uvarint(b)
+		message = &core.InstallSnapshotResponse{
+			Term:              core.Term(term),
+			LastIncludedIndex: core.Index(lastIncludedIndex),
+		}
+
+	default: // MsgInvalid or unknown
+		panic(fmt.Sprintf("unknown message type %d", msgType))
+	}
+
+	return core.Envelope{
+		Message: message,
+		From:    core.NodeID(from),
+		To:      core.NodeID(to),
+	}
+}

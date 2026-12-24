@@ -5,29 +5,32 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/margynn/graft"
+	"github.com/margynn/graft/core"
+	"github.com/margynn/graft/driver/codec"
 )
 
-// send drains one peer's mailbox into the transport, each Send bounded by timeout.
-func send(
-	ctx context.Context,
-	t Transport,
-	to graft.NodeID,
-	mailbox <-chan graft.Envelope,
-	timeout time.Duration,
-	log *slog.Logger,
-) error {
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
+// sender holds what a Send needs; stateless, shared by every peer.
+type sender struct {
+	transport Transport
+	timeout   time.Duration
+	log       *slog.Logger
+}
 
-		case env := <-mailbox:
-			sctx, cancel := context.WithTimeout(ctx, timeout)
-			if err := t.Send(sctx, to, encodeEnvelope(env)); err != nil {
-				log.Debug("send failed", slog.Uint64("to", uint64(to)), slog.Any("err", err))
-			}
-			cancel()
-		}
+// deliver sends env, bounded by timeout. A failure is dropped: Raft resends.
+func (s *sender) deliver(
+	ctx context.Context,
+	env core.Envelope,
+) {
+	if err := s.sendFrame(ctx, env.To, &codec.Envelope{Envelope: env}); err != nil {
+		s.log.Debug("send failed",
+			slog.Uint64("to", uint64(env.To)),
+			slog.Any("err", err),
+		)
 	}
+}
+
+func (s *sender) sendFrame(ctx context.Context, to core.NodeID, frame codec.Frame) error {
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	return s.transport.Send(ctx, to, codec.EncodeFrame(frame))
 }

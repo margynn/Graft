@@ -31,7 +31,7 @@ test: _check-go
 
 cover: _check-go
 	@echo "[Testing] Running tests with coverage..."
-	@go test -race -coverpkg=github.com/margynn/graft -coverprofile=/tmp/coverage.out ./...
+	@go test -race -coverpkg=github.com/margynn/graft/core -coverprofile=/tmp/coverage.out ./...
 	@go tool cover -func=/tmp/coverage.out | tail -1
 	@go tool cover -html=/tmp/coverage.out
 

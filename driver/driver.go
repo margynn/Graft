@@ -7,15 +7,18 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 
-	"github.com/margynn/graft"
+	"github.com/margynn/graft/core"
+	"github.com/margynn/graft/driver/codec"
 )
 
-// Driver runs a graft.Node. It holds only the public API and the lifecycle: the Node
+// Driver runs a core.Node. It holds only the public API and the lifecycle: the Node
 // lives in loop, the state machine in applier, the transport in receive and send.
 type D struct {
+	reqc     chan<- core.Input
 	proposec chan<- proposal
-	inbox    chan<- graft.Envelope
+	status   *atomic.Pointer[core.Status] // published by the loop
 	log      *slog.Logger
 
 	// ctx is cancelled on Stop or on a fatal error (its cause).
@@ -27,14 +30,14 @@ type D struct {
 // proposal is an Execute call: the command and where to answer. Never mutated.
 type proposal struct {
 	data     []byte
-	accepted chan *graft.ProposalResult // answered by the loop
-	result   chan []byte                // answered by the applier; closed if lost
+	accepted chan *core.ProposalResult // answered by the loop
+	result   chan []byte               // answered by the applier; closed if lost
 }
 
 // New restores the node from storage and starts it. Call Stop to release resources.
 func New(
-	id graft.NodeID,
-	peers []graft.NodeID,
+	id core.NodeID,
+	peers []core.NodeID,
 	storage Storage,
 	transport Transport,
 	machine StateMachine,
@@ -55,29 +58,50 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("machine last applied: %w", err)
 	}
+	if index < state.SnapshotIndex { // log compacted past the machine: restore it first
+		if o.snapshotter == nil {
+			return nil, fmt.Errorf("snapshot %d in storage but no Snapshotter", state.SnapshotIndex)
+		}
+		if err := o.snapshotter.Restore(ctx, core.None, state.SnapshotIndex); err != nil {
+			return nil, fmt.Errorf("restore %d: %w", state.SnapshotIndex, err)
+		}
+		index = state.SnapshotIndex
+	}
 
 	// safety: remove id from peers
 	if i := slices.Index(peers, id); i >= 0 {
 		peers = slices.Delete(slices.Clone(peers), i, i+1)
 	}
-	node, err := graft.NewNode(
-		id,
-		peers,
-		graft.WithState(state),
-		graft.WithAppliedIndex(index),
-	)
+	nodeOpts := []core.Option{
+		core.WithState(state),
+		core.WithAppliedIndex(index),
+	}
+	if o.snapshotter != nil { // without one, the core never asks for a Snapshot
+		nodeOpts = append(nodeOpts, core.WithSnapshotThreshold(o.snapshotThreshold))
+	}
+	node, err := core.NewNode(id, peers, nodeOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("node: %w", err)
 	}
 
 	ctx, cancel := context.WithCancelCause(ctx)
-	inbox := make(chan graft.Envelope, inboxSize)
-	proposec := make(chan proposal)
+	proposec := make(chan proposal, inboxSize)
+	reqc := make(chan core.Input, inboxSize)
 	applyc := make(chan commitBatch, applySize)
 
+	// Applier channels. The core has at most one Snapshot and one Restore in flight, so
+	// with these capacities neither the loop nor the applier ever blocks on them.
+	requests := make(chan core.Output, 2) // loop -> applier: Snapshot, Restore
+	replies := make(chan core.Input, 2)   // applier -> loop: Snapshotted, Restored
+
+	status := &atomic.Pointer[core.Status]{}
+	initial := node.Status()
+	status.Store(&initial)
+
 	d := &D{
+		reqc:     reqc,
 		proposec: proposec,
-		inbox:    inbox,
+		status:   status,
 		log:      o.logger.With(slog.Uint64("node", uint64(id))),
 		ctx:      ctx,
 		cancel:   cancel,
@@ -85,26 +109,34 @@ func New(
 	}
 
 	l := &loop{
-		node:      node,
-		journal:   journal,
-		tick:      o.tickInterval,
-		inbox:     inbox,
-		proposec:  proposec,
-		applyc:    applyc,
-		nextID:    0,
-		inflight:  make(map[uint64]proposal),
-		pending:   make(map[graft.Index]waiter),
-		mailboxes: make(map[graft.NodeID]chan<- graft.Envelope),
-		newSender: func(to graft.NodeID, mailbox <-chan graft.Envelope) {
-			d.spawn(func(ctx context.Context) error {
-				return send(ctx, transport, to, mailbox, o.sendTimeout, d.log)
-			})
+		node:     node,
+		journal:  journal,
+		status:   status,
+		tick:     o.tickInterval,
+		reqc:     reqc,
+		proposec: proposec,
+		applyc:   applyc,
+		requests: requests,
+		replies:  replies,
+		nextID:   0,
+		inflight: make(map[uint64]proposal),
+		pending:  make(map[core.Index]waiter),
+		sender: sender{
+			transport: transport,
+			timeout:   o.sendTimeout,
+			log:       d.log,
 		},
+		sending: make(map[core.NodeID]chan struct{}),
+		spawn:   d.spawn,
 	}
 	a := &applier{
-		machine: machine,
-		applyc:  applyc,
-		applied: index,
+		machine:     machine,
+		snapshotter: o.snapshotter,
+		applyc:      applyc,
+		applied:     index,
+		requests:    requests,
+		replies:     replies,
+		log:         d.log,
 	}
 
 	d.spawn(l.run)
@@ -113,55 +145,28 @@ func New(
 	return d, nil
 }
 
-// Execute replicates command, applies it to the state machine and returns its result.
-// Business failures are part of the result. Errors:
-//   - *NotLeaderError, ErrProposalLost: never applied, safe to retry.
-//   - any other error (ctx, stop, fatal): outcome unknown, command may be applied.
-func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
-	stopped := func() error {
-		if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
-			return fmt.Errorf("driver: %w", err) // fatal error
+// spawn runs fn in a goroutine; an error is fatal and stops every goroutine.
+func (d *D) spawn(fn func(ctx context.Context) error) {
+	d.wg.Go(func() {
+		if err := fn(d.ctx); err != nil {
+			d.log.Error("driver stopped: fatal error", slog.Any("err", err))
+			d.cancel(err)
 		}
-		return ErrStopped
-	}
-
-	p := proposal{
-		data:     command,
-		accepted: make(chan *graft.ProposalResult, 1),
-		result:   make(chan []byte, 1),
-	}
-
-	select { // submit
-	case d.proposec <- p:
-	case <-ctx.Done():
-		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
-	case <-d.ctx.Done():
-		return nil, stopped()
-	}
-
-	select { // accepted or redirected
-	case res := <-p.accepted:
-		if !res.Accepted {
-			return nil, &NotLeaderError{Leader: res.Leader}
-		}
-	case <-ctx.Done():
-		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
-	case <-d.ctx.Done():
-		return nil, stopped()
-	}
-
-	select { // applied or lost
-	case data, ok := <-p.result:
-		if !ok {
-			return nil, ErrProposalLost
-		}
-		return data, nil
-	case <-ctx.Done():
-		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
-	case <-d.ctx.Done():
-		return nil, stopped()
-	}
+	})
 }
+
+// stopErr is the error of a call interrupted by the driver stopping: the fatal error,
+// or ErrStopped.
+func (d *D) stopErr() error {
+	if err := context.Cause(d.ctx); !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("driver: %w", err)
+	}
+	return ErrStopped
+}
+
+// Status returns the node's last durable state. It never blocks and may lag the node by
+// one step. Leader is the node's local view: a partitioned leader may still report itself.
+func (d *D) Status() core.Status { return *d.status.Load() }
 
 // Done is closed on Stop or a fatal error. Call Stop to wait for goroutines and get the
 // cause.
@@ -177,16 +182,6 @@ func (d *D) Stop() error {
 	return nil
 }
 
-// spawn runs fn in a goroutine; an error is fatal and stops every goroutine.
-func (d *D) spawn(fn func(ctx context.Context) error) {
-	d.wg.Go(func() {
-		if err := fn(d.ctx); err != nil {
-			d.log.Error("driver stopped: fatal error", slog.Any("err", err))
-			d.cancel(err)
-		}
-	})
-}
-
 // Deliver hands an inbound payload, sent by a peer's Transport.Send, to the node.
 // It is the receiving side of the transport: call it from the transport only (e.g. its
 // HTTP handler). Applications submit commands with Execute.
@@ -198,17 +193,75 @@ func (d *D) spawn(fn func(ctx context.Context) error) {
 // Security: a checksum rejects corrupted payloads, not forged ones. The transport must
 // authenticate peers (e.g. mTLS, private network) before calling Deliver.
 func (d *D) Deliver(ctx context.Context, payload []byte) error {
-	env, err := decodeEnvelope(payload)
+	f, err := codec.DecodeFrame(payload)
 	if err != nil {
 		d.log.Warn("invalid payload dropped", slog.Any("err", err))
 		return fmt.Errorf("driver: deliver: %w", err)
 	}
+	if f, ok := f.(*codec.Envelope); ok {
+		return d.submit(ctx, "deliver", &core.Receive{Envelope: f.Envelope})
+	}
+	return nil
+}
+
+// submit queues in for the loop, unless ctx or the driver is done. op names the caller
+// in the error.
+func (d *D) submit(ctx context.Context, op string, in core.Input) error {
 	select {
-	case d.inbox <- env:
+	case d.reqc <- in:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("driver: deliver: %w", ctx.Err())
+		return fmt.Errorf("driver: %s: %w", op, ctx.Err())
 	case <-d.ctx.Done():
-		return ErrStopped
+		return d.stopErr()
 	}
+}
+
+// Execute replicates command, applies it to the state machine and returns its result.
+// Business failures are part of the result. Errors:
+//   - *NotLeaderError, ErrProposalLost: never applied, safe to retry.
+//   - any other error (ctx, stop, fatal): outcome unknown, command may be applied.
+func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
+	p := proposal{
+		data:     command,
+		accepted: make(chan *core.ProposalResult, 1),
+		result:   make(chan []byte, 1),
+	}
+
+	select { // submit
+	case d.proposec <- p:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
+	case <-d.ctx.Done():
+		return nil, d.stopErr()
+	}
+
+	select { // accepted or redirected
+	case res := <-p.accepted:
+		if !res.Accepted {
+			return nil, &NotLeaderError{Leader: res.Leader}
+		}
+	case <-ctx.Done():
+		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
+	case <-d.ctx.Done():
+		return nil, d.stopErr()
+	}
+
+	select { // applied or lost
+	case data, ok := <-p.result:
+		if !ok {
+			return nil, ErrProposalLost
+		}
+		return data, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
+	case <-d.ctx.Done():
+		return nil, d.stopErr()
+	}
+}
+
+// Transfer asks the node, if leader, to hand leadership to to. It returns once the
+// request is queued, not when the transfer completes: watch Status for the outcome.
+func (d *D) Transfer(ctx context.Context, to core.NodeID) error {
+	return d.submit(ctx, "transfer", &core.TransferLeadership{To: to})
 }

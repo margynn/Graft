@@ -8,7 +8,7 @@ import (
 // Buffer sizes: internal tuning, not exposed.
 const (
 	inboxSize   = 512 // inbound envelopes waiting for the loop
-	mailboxSize = 16  // outbound envelopes per peer
+	maxInflight = 16  // concurrent Sends per peer
 	applySize   = 64  // committed batches waiting for the applier
 )
 
@@ -16,16 +16,20 @@ const (
 type Option func(*options)
 
 type options struct {
-	tickInterval time.Duration
-	sendTimeout  time.Duration
-	logger       *slog.Logger
+	tickInterval      time.Duration
+	sendTimeout       time.Duration
+	snapshotter       Snapshotter
+	snapshotThreshold uint64 // log bytes that trigger a Snapshot; used only with a snapshotter
+	logger            *slog.Logger
 }
 
 func defaults() options {
 	return options{
-		tickInterval: 100 * time.Millisecond,
-		sendTimeout:  150 * time.Millisecond,
-		logger:       slog.New(slog.DiscardHandler),
+		tickInterval:      100 * time.Millisecond,
+		sendTimeout:       250 * time.Millisecond,
+		snapshotter:       nil,
+		snapshotThreshold: 64 << 20, // 64 MiB
+		logger:            slog.New(slog.DiscardHandler),
 	}
 }
 
@@ -42,4 +46,18 @@ func WithLogger(l *slog.Logger) Option {
 // WithSendTimeout bounds each Transport.Send.
 func WithSendTimeout(timeout time.Duration) Option {
 	return func(o *options) { o.sendTimeout = timeout }
+}
+
+// WithSnapshotter enables log compaction and snapshot installation. Default: none, the
+// log is never compacted and grows forever. Configure every node the same way: a node
+// without a Snapshotter cannot install a snapshot sent by a leader that has one.
+func WithSnapshotter(s Snapshotter) Option {
+	return func(o *options) { o.snapshotter = s }
+}
+
+// WithSnapshotThreshold sets the log size, in bytes, past which the node asks the
+// Snapshotter for a snapshot (see core.WithSnapshotThreshold). Default: 64 MiB. Ignored
+// without WithSnapshotter.
+func WithSnapshotThreshold(bytes uint64) Option {
+	return func(o *options) { o.snapshotThreshold = bytes }
 }

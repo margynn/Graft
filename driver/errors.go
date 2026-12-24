@@ -4,14 +4,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/margynn/graft"
+	"github.com/margynn/graft/core"
 )
 
 var (
-	// ErrReceiveStopped is returned by Transport.Receive when it will never deliver
-	// again. It is fatal: the driver stops. Any other Receive error is retried.
-	ErrReceiveStopped = errors.New("transport: receive stopped")
-
 	// ErrStopped is returned once the driver is stopped.
 	ErrStopped = errors.New("driver: stopped")
 
@@ -21,9 +17,9 @@ var (
 )
 
 // NotLeaderError rejects a proposal to a node that does not lead. Leader is a hint
-// (graft.None if unknown). The command was never applied: safe to retry there.
+// (core.None if unknown). The command was never applied: safe to retry there.
 type NotLeaderError struct {
-	Leader graft.NodeID
+	Leader core.NodeID
 }
 
 func (e *NotLeaderError) Error() string {

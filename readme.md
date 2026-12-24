@@ -8,18 +8,96 @@ Features done:
 - check quorum
 - fast-log backtracking
 - leadership transfer
+- snapshot / compaction
 
 Features planed:
 
-- quorum read (easy)
 - non voting replica / learners
-- snapshot / compaction
 - membership change
+
 - optimistic replication
-- lease read (difficult)
+- quorum read
 
-Optimistic replication:
+---
 
-- Le même suffixe est renvoyé à chaque tick. nextIndex n'avance qu'à l'ack, donc chaque heartbeat retransmet toutes les entrées non confirmées.
-  - Solution → Avancer nextIndex de façon optimiste à l'envoi, avec un mode probe/replicate et une fenêtre d'envois en vol, comme le Progress d'etcd.
-  - Tradeoff → Plus d'état côté leader.
+# Design decisions
+
+Format: **Problem → Decision → Tradeoff**. Status: ✅ done
+
+## Core
+
+### ✅ Pure, synchronous state machine
+
+- **Problem:** Raft mixed with disk, network and timers is hard to test and reason about.
+- **Decision:** `*core.Node` has no I/O, no clock, and no mutex. `Step(Input) []Output` returns ordered effects (`Persist`, `Commit`, `Send`, `ProposalResult`, `Snapshot`, `Restore`) that the caller executes before dependent steps.
+- **Tradeoff:** single-goroutine ownership; commit latency includes leader fsync.
+
+### ✅ Logical time
+
+- **Problem:** timeouts without a wall clock.
+- **Decision:** `Tick` input; election timeout randomized in `[ElectionTicks, 2*ElectionTicks)` from a seeded PRNG.
+- **Tradeoff:** driver maps ticks to durations; runs replay deterministically from a seed.
+
+### ✅ Single `Persist` output
+
+- **Problem:** term, vote, snapshot metadata and log must be durable before any `Send`.
+- **Decision:** `Persist` carries the delta to store; consecutive `Step` outputs merge into one write.
+- **Tradeoff:** idempotent replay; caller must enforce persist-before-send.
+
+### ✅ Restart via options
+
+- **Problem:** restore a node from durable state.
+- **Decision:** `WithState(Persist)` + `WithAppliedIndex(Index)`. `commitIndex` resumes at `applied`.
+- **Tradeoff:** uncommitted/unapplied volatile state is reconstructed via Raft.
+
+## Protocol
+
+### ✅ PreVote + CheckQuorum
+
+- **Problem:** a partitioned node disrupts a healthy leader; an isolated leader stays leader.
+- **Decision:** both always enabled (thesis §9.6, §6.2).
+- **Tradeoff:** one extra round trip before an election.
+
+### ✅ Fast backtracking & bounded `AppendEntries`
+
+- **Problem:** 1-entry rollback is slow; unbounded suffixes blow up messages.
+- **Decision:** `ConflictIndex`/`ConflictTerm` hints (§5.3) and `MaxBytesPerMsg` cap (always ≥ 1 entry).
+- **Tradeoff:** extra wire fields; more round trips to catch up lagging followers.
+
+### ✅ Leadership transfer
+
+- **Problem:** move leadership cleanly without waiting for an election timeout.
+- **Decision:** `TransferLeadership` input + `TimeoutNow` message (§3.10).
+- **Tradeoff:** proposals are rejected while a transfer is in flight.
+
+### ✅ Snapshots & log compaction
+
+- **Problem:** the log grows without bound (§7).
+- **Decision:** `core` decides when (`Snapshot`/`Restore`/`InstallSnapshot`); `driver.Snapshotter` owns snapshot bytes, transfer and retention.
+- **Tradeoff:** driver never sees snapshot data; `Snapshotter` must handle chunking, retries and atomic restore.
+
+## Driver
+
+### ✅ Batched event loop & separate applier
+
+- **Problem:** one fsync per input caps throughput; slow state machines delay heartbeats.
+- **Decision:** drain queued inputs, merge `Persist` into one durable write, then send and hand commits to a dedicated applier goroutine.
+- **Tradeoff:** bounded queues apply backpressure on inbound traffic and drop outbound messages (Raft retries).
+
+### ✅ `Execute` waits for local apply, no leader forwarding
+
+- **Problem:** callers need the state machine result; followers cannot commit.
+- **Decision:** `Execute(ctx, cmd)` blocks until applied locally and returns `NotLeaderError{Leader}` on non-leaders.
+- **Tradeoff:** `Transport` stays unidirectional; RPC/client layer handles redirection. Only `NotLeaderError` and `ErrProposalLost` are safe to retry — non-idempotent deduplication belongs in `StateMachine`.
+
+### ✅ Journal over key-value `Storage`
+
+- **Problem:** durable log over a minimal `Put`/`Get`/`Delete`/`List` interface.
+- **Decision:** one immutable segment per write; `meta` marks the first live segment; compaction advances `meta` and deletes obsolete segments.
+- **Tradeoff:** restart replays live segments in order.
+
+### ✅ Deterministic simulation (`internal/harness`)
+
+- **Problem:** verify Raft safety under faults.
+- **Decision:** deterministic cluster with drop, duplicate, reorder, delay, crash and restart; checks Figure 3 invariants, fuzzed by seed.
+- **Tradeoff:** log-matching checks are O(nodes²) per tick; keep simulated clusters small.
