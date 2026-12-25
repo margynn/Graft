@@ -88,7 +88,10 @@ func (l *loop) run(ctx context.Context) error {
 func (l *loop) propose(p proposal) core.Input {
 	l.nextID++
 	l.inflight[l.nextID] = p
-	return &core.Propose{ID: l.nextID, Data: p.data}
+	return &core.Propose{
+		ID:   l.nextID,
+		Data: p.data,
+	}
 }
 
 // step steps the Node over inputs, makes the resulting state durable with one write,

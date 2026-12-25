@@ -56,12 +56,30 @@ type Restored struct {
 	Success bool
 }
 
+type AddLearner struct {
+	ID   uint64
+	Node NodeID
+}
+
+type PromoteLearner struct {
+	ID   uint64
+	Node NodeID
+}
+
+type RemoveMember struct {
+	ID   uint64
+	Node NodeID
+}
+
 func (*Tick) isInput()               {}
 func (*Receive) isInput()            {}
 func (*Propose) isInput()            {}
 func (*TransferLeadership) isInput() {}
 func (*Snapshotted) isInput()        {}
 func (*Restored) isInput()           {}
+func (*AddLearner) isInput()         {}
+func (*PromoteLearner) isInput()     {}
+func (*RemoveMember) isInput()       {}
 
 // ---- Outputs ----
 
@@ -72,6 +90,11 @@ type Output interface {
 	isOutput()
 }
 
+type Config struct {
+	Voters   []NodeID
+	Learners []NodeID
+}
+
 // Persist is the persistent state changed by one Step (Figure 2). It must be stable
 // before any Send or Commit of that Step. At most one, first in Outputs.
 type Persist struct {
@@ -79,6 +102,7 @@ type Persist struct {
 	VotedFor      NodeID
 	SnapshotIndex Index
 	SnapshotTerm  Term
+	Config        Config
 	Entries       []Entry // replaces the log from Entries[0].Index on; nil if unchanged
 }
 

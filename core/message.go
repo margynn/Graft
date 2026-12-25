@@ -1,7 +1,6 @@
 package core
 
 import (
-	"fmt"
 	"math"
 )
 
@@ -24,7 +23,7 @@ const (
 	EntryInvalid EntryType = iota
 	EntryTypeNoop
 	EntryTypePropose
-	EntryTypeMembership
+	EntryTypeConfig
 )
 
 // EntryData is the content of the log entry.
@@ -42,23 +41,17 @@ type EntryPropose struct {
 	Data []byte
 }
 
-type EntryMembership struct{}
+type EntryConfig struct {
+	Config Config
+}
 
-func (EntryNoop) Type() EntryType       { return EntryTypeNoop }
-func (EntryPropose) Type() EntryType    { return EntryTypePropose }
-func (EntryMembership) Type() EntryType { return EntryTypeMembership }
+func (EntryNoop) Type() EntryType    { return EntryTypeNoop }
+func (EntryPropose) Type() EntryType { return EntryTypePropose }
+func (EntryConfig) Type() EntryType  { return EntryTypeConfig }
 
-func (EntryNoop) isEntry()       {}
-func (EntryPropose) isEntry()    {}
-func (EntryMembership) isEntry() {}
-
-// String methods are for humans (logs, tests, debugging); the format may change.
-// Propose data is opaque to the core: only its size is shown.
-
-func (e Entry) String() string         { return fmt.Sprintf("%d@%d %v", e.Index, e.Term, e.Content) }
-func (EntryNoop) String() string       { return "noop" }
-func (e EntryPropose) String() string  { return fmt.Sprintf("propose(%dB)", len(e.Data)) }
-func (EntryMembership) String() string { return "membership" }
+func (EntryNoop) isEntry()    {}
+func (EntryPropose) isEntry() {}
+func (EntryConfig) isEntry()  {}
 
 // MessageType identifies a message on the wire. Values are part of the encoding
 // contract: append only, never reorder or reuse.

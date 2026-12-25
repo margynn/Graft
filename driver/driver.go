@@ -27,11 +27,38 @@ type D struct {
 	wg     sync.WaitGroup
 }
 
-// proposal is an Execute call: the command and where to answer. Never mutated.
+// proposal is a Propose call: the command and where to answer. Never mutated.
 type proposal struct {
 	data     []byte
 	accepted chan *core.ProposalResult // answered by the loop
 	result   chan []byte               // answered by the applier; closed if lost
+}
+
+// Proposal is an accepted command returned by Propose. Call Wait at most once to
+// observe its outcome.
+type Proposal struct {
+	d      *D
+	index  core.Index
+	result <-chan []byte
+}
+
+// Index is the log index assigned to the proposal.
+func (p *Proposal) Index() core.Index { return p.index }
+
+// Wait blocks until the proposal is applied to the state machine or lost.
+// Calling Wait more than once blocks forever.
+func (p *Proposal) Wait(ctx context.Context) ([]byte, error) {
+	select { // applied or lost
+	case data, ok := <-p.result:
+		if !ok {
+			return nil, ErrProposalLost
+		}
+		return data, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("driver: wait: %w", ctx.Err())
+	case <-p.d.ctx.Done():
+		return nil, p.d.stopErr()
+	}
 }
 
 // New restores the node from storage and starts it. Call Stop to release resources.
@@ -217,21 +244,18 @@ func (d *D) submit(ctx context.Context, op string, in core.Input) error {
 	}
 }
 
-// Execute replicates command, applies it to the state machine and returns its result.
-// Business failures are part of the result. Errors:
-//   - *NotLeaderError, ErrProposalLost: never applied, safe to retry.
-//   - any other error (ctx, stop, fatal): outcome unknown, command may be applied.
-func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
+// Propose submits command to the leader and returns once it is appended to the log.
+// Call Wait on the returned Proposal to wait for it to be applied.
+func (d *D) Propose(ctx context.Context, command []byte) (*Proposal, error) {
 	p := proposal{
 		data:     command,
 		accepted: make(chan *core.ProposalResult, 1),
 		result:   make(chan []byte, 1),
 	}
-
 	select { // submit
 	case d.proposec <- p:
 	case <-ctx.Done():
-		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
+		return nil, fmt.Errorf("driver: propose: %w", ctx.Err())
 	case <-d.ctx.Done():
 		return nil, d.stopErr()
 	}
@@ -241,23 +265,28 @@ func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
 		if !res.Accepted {
 			return nil, &NotLeaderError{Leader: res.Leader}
 		}
+		return &Proposal{d: d, index: res.Index, result: p.result}, nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
+		return nil, fmt.Errorf("driver: propose: %w", ctx.Err())
 	case <-d.ctx.Done():
 		return nil, d.stopErr()
 	}
+}
 
-	select { // applied or lost
-	case data, ok := <-p.result:
-		if !ok {
-			return nil, ErrProposalLost
-		}
-		return data, nil
-	case <-ctx.Done():
-		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
-	case <-d.ctx.Done():
-		return nil, d.stopErr()
+func (d *D) WaitApplied(ctx context.Context, index core.Index) error {
+	return nil
+}
+
+// Execute replicates command, applies it to the state machine and returns its result.
+// Business failures are part of the result. Errors:
+//   - *NotLeaderError, ErrProposalLost: never applied, safe to retry.
+//   - any other error (ctx, stop, fatal): outcome unknown, command may be applied.
+func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
+	p, err := d.Propose(ctx, command)
+	if err != nil {
+		return nil, err
 	}
+	return p.Wait(ctx)
 }
 
 // Transfer asks the node, if leader, to hand leadership to to. It returns once the

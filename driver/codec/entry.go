@@ -59,7 +59,10 @@ func appendEntry(b []byte, entry core.Entry) []byte {
 	b = append(b, byte(entry.Content.Type()))
 
 	switch e := entry.Content.(type) {
-	case core.EntryNoop, core.EntryMembership: // no body
+	case core.EntryNoop:
+		// no body
+	case core.EntryConfig:
+		// no body - yet
 	case core.EntryPropose:
 		b = appendBlob(b, e.Data)
 	}
@@ -76,8 +79,8 @@ func decodeEntry(b *[]byte) core.Entry {
 	switch typ := core.EntryType(u8(b)); typ {
 	case core.EntryTypeNoop:
 		content = core.EntryNoop{}
-	case core.EntryTypeMembership:
-		content = core.EntryMembership{} // not implemented yet
+	case core.EntryTypeConfig:
+		content = core.EntryConfig{} // not implemented yet
 	case core.EntryTypePropose:
 		content = core.EntryPropose{Data: blob(b)}
 	default:
