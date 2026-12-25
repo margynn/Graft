@@ -18,6 +18,7 @@ import (
 type D struct {
 	reqc     chan<- core.Input
 	proposec chan<- proposal
+	gate     *appliedGate
 	status   *atomic.Pointer[core.Status] // published by the loop
 	log      *slog.Logger
 
@@ -125,10 +126,16 @@ func New(
 	initial := node.Status()
 	status.Store(&initial)
 
+	gate := &appliedGate{
+		applied: index,
+		ch:      make(chan struct{}),
+	}
+
 	d := &D{
 		reqc:     reqc,
 		proposec: proposec,
 		status:   status,
+		gate:     gate,
 		log:      o.logger.With(slog.Uint64("node", uint64(id))),
 		ctx:      ctx,
 		cancel:   cancel,
@@ -161,6 +168,7 @@ func New(
 		snapshotter: o.snapshotter,
 		applyc:      applyc,
 		applied:     index,
+		gate:        gate,
 		requests:    requests,
 		replies:     replies,
 		log:         d.log,
@@ -273,8 +281,26 @@ func (d *D) Propose(ctx context.Context, command []byte) (*Proposal, error) {
 	}
 }
 
+// WaitApplied blocks until the state machine has applied at least index.
 func (d *D) WaitApplied(ctx context.Context, index core.Index) error {
-	return nil
+	for {
+		d.gate.mu.Lock()
+		if d.gate.applied >= index {
+			d.gate.mu.Unlock()
+			return nil
+		}
+		ch := d.gate.ch
+		d.gate.mu.Unlock()
+
+		select {
+		case <-ch:
+			continue
+		case <-ctx.Done():
+			return fmt.Errorf("driver: wait applied: %w", ctx.Err())
+		case <-d.ctx.Done():
+			return d.stopErr()
+		}
+	}
 }
 
 // Execute replicates command, applies it to the state machine and returns its result.

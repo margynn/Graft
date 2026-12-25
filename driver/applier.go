@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/margynn/graft/core"
 )
@@ -15,10 +16,27 @@ type applier struct {
 	machine     StateMachine
 	snapshotter Snapshotter // nil: the core never asks for a Snapshot; a Restore fails
 	applied     core.Index
+	gate        *appliedGate
 	applyc      <-chan commitBatch
 	requests    <-chan core.Output // from the loop: Snapshot, Restore (one of each at a time)
 	replies     chan<- core.Input  // to the loop: Snapshotted, Restored; never blocks (capacity 2)
 	log         *slog.Logger
+}
+
+type appliedGate struct {
+	mu      sync.Mutex
+	applied core.Index
+	ch      chan struct{}
+}
+
+func (g *appliedGate) advance(idx core.Index) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if idx > g.applied {
+		g.applied = idx
+		close(g.ch)
+		g.ch = make(chan struct{})
+	}
 }
 
 // commitBatch is committed entries, plus the result channel of those proposed here.
@@ -86,6 +104,7 @@ func (a *applier) apply(b commitBatch) error {
 		}
 		a.applied = e.Index
 	}
+	a.gate.advance(a.applied)
 	return nil
 }
 
@@ -111,5 +130,6 @@ func (a *applier) restore(ctx context.Context, r *core.Restore) error {
 		return fmt.Errorf("restore %d: %w", r.Index, err)
 	}
 	a.applied = r.Index
+	a.gate.advance(a.applied)
 	return nil
 }
