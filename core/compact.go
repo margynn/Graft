@@ -1,30 +1,5 @@
 package core
 
-// replyingLeader returns the leader state if a response from a known peer belongs to
-// our current leadership, and records the peer as active (CheckQuorum).
-func (n *nodeState) replyingLeader(from NodeID, term Term) (*leader, bool) {
-	l, ok := n.role.(*leader)
-	if !ok || term != n.persistent.currentTerm {
-		return nil, false // no longer leader, or late reply to an older leadership
-	}
-	if !n.peers.contains(from) {
-		return nil, false
-	}
-	l.recentActive[from] = struct{}{}
-	return l, true
-}
-
-// confirm records that from holds our log up to index. It ignores an index past our
-// log rather than crash on a bad peer.
-func (n *nodeState) confirm(l *leader, from NodeID, index Index) {
-	// Ignore an invalid acknowledgement from a peer rather than crashing
-	// the leader: a response cannot confirm entries absent from our log.
-	if index > n.persistent.log.lastIndex() {
-		return
-	}
-	l.acknowledge(from, index)
-}
-
 // maybeSnapshot asks for a Snapshot once the log exceeds the threshold, one at a time.
 // Called only when the commit advances: a failing or lagging caller is asked again at
 // the next commit, not at every Step.
