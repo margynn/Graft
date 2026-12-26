@@ -8,7 +8,7 @@ import (
 func TestBecomeLeaderInitializesNextIndex(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	n.persistent.log = raftLog{
 		entries: []Entry{
 			{Index: 1, Term: 1, Content: EntryNoop{}},
@@ -19,7 +19,7 @@ func TestBecomeLeaderInitializesNextIndex(t *testing.T) {
 	n.becomeLeader()
 
 	l := n.role.(*leader)
-	for _, peer := range n.peers.all() {
+	for peer := range n.members.all() {
 		if got := l.nextIndex[peer]; got != 3 {
 			t.Errorf("nextIndex[%d] = %d, want 3", peer, got)
 		}
@@ -29,7 +29,7 @@ func TestBecomeLeaderInitializesNextIndex(t *testing.T) {
 func TestTransitions(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 
 	n.becomeCandidate()
 	c, ok := n.role.(*candidate)
@@ -78,7 +78,7 @@ func TestNewNodeValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := NewNode(tt.id, tt.peers)
+			_, err := NewNode(tt.id, WithState(Persist{Config: Config{Voters: tt.peers}}))
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("err=%v, want %v", err, tt.want)
 			}
@@ -89,14 +89,14 @@ func TestNewNodeValidation(t *testing.T) {
 func TestNewNodeClonesPeers(t *testing.T) {
 	t.Parallel()
 
-	peers := []NodeID{2, 3}
-	n, err := NewNode(1, peers)
+	voters := []NodeID{2, 3}
+	n, err := NewNode(1, WithState(Persist{Config: Config{Voters: voters}}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	peers[0] = 9
-	if n.s.peers.at(0) != 2 || !n.s.peers.contains(2) || n.s.peers.contains(9) {
-		t.Fatalf("peers aliased or membership changed: %v", n.s.peers)
+	voters[0] = 9
+	if n.s.members.voters.at(0) != 2 || !n.s.members.contains(2) || n.s.members.contains(9) {
+		t.Fatalf("peers aliased or membership changed: %v", n.s.members)
 	}
 }
 
@@ -107,8 +107,13 @@ func TestNewNodeRestore(t *testing.T) {
 		{Index: 1, Term: 1, Content: EntryNoop{}},
 		{Index: 2, Term: 3, Content: EntryNoop{}},
 	}
-	n, err := NewNode(1, []NodeID{2, 3},
-		WithState(Persist{Term: 3, VotedFor: 2, Entries: entries}),
+	n, err := NewNode(1,
+		WithState(Persist{
+			Term:     3,
+			VotedFor: 2,
+			Config:   Config{Voters: []NodeID{2, 3}},
+			Entries:  entries,
+		}),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +162,7 @@ func TestNewNodeInvalidEntries(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := NewNode(1, nil, WithState(Persist{Term: 2, Entries: tt.entries}))
+			_, err := NewNode(1, WithState(Persist{Term: 2, Entries: tt.entries}))
 			if !errors.Is(err, ErrInvalidEntries) {
 				t.Fatalf("err=%v, want %v", err, ErrInvalidEntries)
 			}
@@ -188,7 +193,7 @@ func TestNewNodeCommitIndex(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			n, err := NewNode(1, nil,
+			n, err := NewNode(1,
 				WithState(Persist{Term: 1, Entries: tt.entries}),
 				WithAppliedIndex(tt.commit),
 			)
@@ -237,7 +242,7 @@ func TestNewNodeRestoreSnapshot(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			n, err := NewNode(1, nil,
+			n, err := NewNode(1,
 				WithState(Persist{Term: 3, SnapshotIndex: 5, SnapshotTerm: 2, Entries: tt.entries}),
 				WithAppliedIndex(tt.applied),
 			)

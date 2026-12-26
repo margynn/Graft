@@ -76,34 +76,35 @@ func WithSnapshotThreshold(bytes uint64) Option {
 
 // NewNode returns a follower. peers lists the other cluster members (id excluded).
 // Without options, it starts at term 0 with an empty log.
-func NewNode(id NodeID, peers []NodeID, opts ...Option) (*Node, error) {
+func NewNode(id NodeID, opts ...Option) (*Node, error) {
 	var o options
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if err := validateMembers(id, peers); err != nil {
-		return nil, err
-	}
+	// TODO: replace with validate config
+	// if err := validateMembers(id, peers); err != nil {
+	// 	return nil, err
+	// }
 	if err := o.validateRestore(); err != nil {
 		return nil, err
 	}
-	return &Node{s: newNodeState(id, peers, &o)}, nil
+	return &Node{s: newNodeState(id, &o)}, nil
 }
 
-// validateMembers checks id is not None and peers holds distinct ids, none None or id.
-func validateMembers(id NodeID, peers []NodeID) error {
-	if id == None {
-		return fmt.Errorf("%w: %d is reserved (None)", ErrInvalidID, id)
-	}
-	seen := map[NodeID]bool{id: true}
-	for _, p := range peers {
-		if p == None || seen[p] {
-			return fmt.Errorf("%w: %d is None, self or duplicated", ErrInvalidPeers, p)
-		}
-		seen[p] = true
-	}
-	return nil
-}
+// // validateMembers checks id is not None and peers holds distinct ids, none None or id.
+// func validateMembers(id NodeID, peers []NodeID) error {
+// 	if id == None {
+// 		return fmt.Errorf("%w: %d is reserved (None)", ErrInvalidID, id)
+// 	}
+// 	seen := map[NodeID]bool{id: true}
+// 	for _, p := range peers {
+// 		if p == None || seen[p] {
+// 			return fmt.Errorf("%w: %d is None, self or duplicated", ErrInvalidPeers, p)
+// 		}
+// 		seen[p] = true
+// 	}
+// 	return nil
+// }
 
 // validateRestore checks the restored log is contiguous from 1, with terms non-decreasing
 // and not above the hard state, and the commit index within it.
@@ -164,7 +165,7 @@ type nodeState struct {
 	lead            NodeID
 	rng             *rand.Rand
 	role            role
-	peers           peers
+	members         membership
 	persistent      persistentState
 	volatile        volatileState
 	elapsed         int // ticks since last election timer reset
@@ -178,6 +179,7 @@ type persistentState struct {
 	log         raftLog
 	currentTerm Term
 	votedFor    NodeID
+	config      Config
 }
 
 // volatileState is held in memory on all servers (Figure 2). lastApplied is tracked by
@@ -191,15 +193,15 @@ type volatileState struct {
 
 // newNodeState returns a follower at term 0. seed makes timeouts deterministic.
 // opts is only read.
-func newNodeState(id NodeID, peers []NodeID, opts *options) *nodeState {
+func newNodeState(id NodeID, opts *options) *nodeState {
 	var maxBytePerMsg uint64 = 32 << 10 // 32 Kib
 	if opts.maxBytePerMsg != 0 {
 		maxBytePerMsg = opts.maxBytePerMsg
 	}
 	n := &nodeState{
-		id:    id,
-		peers: newPeers(peers),
-		role:  &follower{},
+		id:      id,
+		members: newMembership(opts.persist.Config),
+		role:    &follower{},
 		// Timing jitter, not security.
 		rng: rand.New(rand.NewPCG(opts.seed, uint64(id))), //nolint:gosec // see above
 		persistent: persistentState{
@@ -211,6 +213,7 @@ func newNodeState(id NodeID, peers []NodeID, opts *options) *nodeState {
 			},
 			currentTerm: opts.persist.Term,
 			votedFor:    opts.persist.VotedFor,
+			config:      opts.persist.Config,
 		},
 		volatile: volatileState{
 			commitIndex:    max(opts.commit, opts.persist.SnapshotIndex),
@@ -267,11 +270,11 @@ func (n *nodeState) becomeLeader() {
 	l := &leader{
 		transferee:    None,
 		transferTicks: 0,
-		nextIndex:     make(map[NodeID]Index, n.peers.len()),
-		matchIndex:    make(map[NodeID]Index, n.peers.len()),
-		recentActive:  make(map[NodeID]struct{}, n.peers.len()),
+		nextIndex:     make(map[NodeID]Index, n.members.len()),
+		matchIndex:    make(map[NodeID]Index, n.members.len()),
+		recentActive:  make(map[NodeID]struct{}, n.members.len()),
 	}
-	for _, p := range n.peers.all() {
+	for p := range n.members.all() {
 		l.nextIndex[p] = n.persistent.log.lastIndex() + 1
 		l.matchIndex[p] = 0
 	}
@@ -288,9 +291,9 @@ func (n *nodeState) becomeLeader() {
 	}})
 }
 
-// quorum is the majority size of the cluster, self included.
+// quorum is the majority size of the voting cluster, self included.
 func (n *nodeState) quorum() int {
-	return (n.peers.len()+1)/2 + 1
+	return (n.members.voters.len()+1)/2 + 1
 }
 
 // checkQuorum reports whether a majority (self included) responded during the last
@@ -319,7 +322,7 @@ func (n *nodeState) advanceCommit() {
 			continue
 		}
 		count := 1 // The leader itself holds every entry in its log.
-		for _, peer := range n.peers.all() {
+		for peer := range n.members.all() {
 			if l.matchIndex[peer] >= index {
 				count++
 			}

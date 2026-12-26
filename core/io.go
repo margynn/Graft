@@ -56,12 +56,7 @@ type Restored struct {
 	Success bool
 }
 
-type AddLearner struct {
-	ID   uint64
-	Node NodeID
-}
-
-type PromoteLearner struct {
+type AddMember struct {
 	ID   uint64
 	Node NodeID
 }
@@ -77,8 +72,7 @@ func (*Propose) isInput()            {}
 func (*TransferLeadership) isInput() {}
 func (*Snapshotted) isInput()        {}
 func (*Restored) isInput()           {}
-func (*AddLearner) isInput()         {}
-func (*PromoteLearner) isInput()     {}
+func (*AddMember) isInput()          {}
 func (*RemoveMember) isInput()       {}
 
 // ---- Outputs ----
@@ -123,7 +117,7 @@ type Send struct {
 // ProposalResult indicate the response from a proposal. When not Accepted, Leader is the
 // known leader to redirect to (None if unknown); Leader equal to the node that rejected
 // means the leader itself rejected the proposal (empty Data).
-type ProposalResult struct {
+type ProposalResult struct { // TODO: rename en Result
 	ID       uint64
 	Accepted bool
 	Index    Index

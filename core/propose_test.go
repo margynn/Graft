@@ -31,8 +31,8 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	last := n.persistent.log.lastIndex()
 	got := n.step(&Propose{Data: []byte("x")})
 
-	if len(got) != 2+n.peers.len() {
-		t.Fatalf("got %d outputs, want %d", len(got), 2+n.peers.len())
+	if len(got) != 2+n.members.len() {
+		t.Fatalf("got %d outputs, want %d", len(got), 2+n.members.len())
 	}
 	wantPersist := &Persist{
 		Term:     2,
@@ -50,7 +50,8 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	if len(e) != 1 || !bytes.Equal(proposeData(e[0]), []byte("x")) || e[0].Term != 2 {
 		t.Fatalf("log tail = %+v", e)
 	}
-	for i, p := range n.peers.all() {
+	i := 0
+	for p := range n.members.all() {
 		s, ok := got[2+i].(*Send)
 		if !ok || s.To != p {
 			t.Fatalf("output %d = %+v, want Send to %d", 2+i, got[2+i], p)
@@ -59,6 +60,7 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 		if !ok || len(ae.Entries) == 0 || ae.Entries[len(ae.Entries)-1].Index != last+1 {
 			t.Fatalf("Send to %d does not carry the new entry: %+v", p, s.Message)
 		}
+		i++
 	}
 	if n.volatile.commitIndex > last {
 		t.Fatal("committed without a quorum")
@@ -79,7 +81,7 @@ func TestProposeIndexesIncrease(t *testing.T) {
 func TestProposeFollowerRejectsWithLeaderHint(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	n.lead = 2
 	last := n.persistent.log.lastIndex()
 	got := n.step(&Propose{Data: []byte("x")})
@@ -96,7 +98,7 @@ func TestProposeFollowerRejectsWithLeaderHint(t *testing.T) {
 func TestProposeUnknownLeader(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	got := n.step(&Propose{Data: []byte("x")})
 
 	want := []Output{&ProposalResult{Leader: None}}
@@ -108,7 +110,7 @@ func TestProposeUnknownLeader(t *testing.T) {
 func TestProposeSingleNodeCommitsImmediately(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, nil, &options{})
+	n := newNodeState(1, &options{})
 	n.persistent.currentTerm = 1
 	n.becomeCandidate()
 	n.becomeLeader()
@@ -125,7 +127,7 @@ func TestProposeSingleNodeCommitsImmediately(t *testing.T) {
 func TestProposeSingleNodeEmitsCommitLast(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, nil, &options{})
+	n := newNodeState(1, &options{})
 	n.persistent.currentTerm = 1
 	n.becomeCandidate()
 	n.becomeLeader()

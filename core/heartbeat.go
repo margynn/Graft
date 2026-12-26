@@ -7,8 +7,8 @@ func (n *nodeState) heartbeat() []Output {
 	if !ok {
 		return nil // no longer leader
 	}
-	out := make([]Output, 0, n.peers.len())
-	for _, p := range n.peers.all() {
+	out := make([]Output, 0, n.members.len())
+	for p := range n.members.all() {
 		out = append(out, n.sendAppendEntries(p, l.nextIndex[p]))
 	}
 	return out

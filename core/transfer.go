@@ -2,7 +2,7 @@ package core
 
 func (n *nodeState) onTransferLeadership(to NodeID) []Output {
 	l, ok := n.role.(*leader)
-	if !ok || to == n.id || !n.peers.contains(to) {
+	if !ok || to == n.id || !n.members.voters.contains(to) {
 		return nil
 	}
 	l.transferee = to

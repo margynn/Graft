@@ -29,6 +29,12 @@ func (n *nodeState) step(in Input) []Output {
 
 	case *Restored:
 		out = n.onRestored(in)
+
+	case *AddMember:
+		// todo
+
+	case *RemoveMember:
+		// todo
 	}
 
 	n.advanceCommit() // single point: matchIndex or leader log may have changed
@@ -51,6 +57,7 @@ func (n *nodeState) step(in Input) []Output {
 			VotedFor:      n.persistent.votedFor,
 			SnapshotIndex: n.persistent.log.snapshotIndex,
 			SnapshotTerm:  n.persistent.log.snapshotTerm,
+			Config:        n.persistent.config,
 			Entries:       entries,
 		}))
 	}
@@ -107,7 +114,7 @@ func (n *nodeState) onReceive(env Envelope) []Output {
 		return nil
 	}
 	// Only configured peers may affect elections, replication, or the current term.
-	if !n.peers.contains(env.From) {
+	if !n.members.contains(env.From) {
 		return nil
 	}
 	// Higher term: step down. The leader, if any, is recorded by onAppendEntries.

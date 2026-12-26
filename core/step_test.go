@@ -16,14 +16,14 @@ func recv(from NodeID, m Message) *Receive {
 }
 
 func leaderAt(term Term) *nodeState {
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	n.persistent.currentTerm = term - 1
 	n.becomeCandidate()
 	n.becomeLeader()
 	// Settle the no-op as a real Step would, then as if peers replicated it.
 	n.persistent.log.takeWritten()
 	l := n.role.(*leader)
-	for _, p := range n.peers.all() {
+	for p := range n.members.all() {
 		l.acknowledge(p, n.persistent.log.lastIndex())
 	}
 	n.advanceCommit()
@@ -34,7 +34,7 @@ func TestStepPersistsOnceFirst(t *testing.T) {
 	t.Parallel()
 
 	// Higher term (step-down) and vote grant in the same Step: one PersistState, first.
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	got := n.step(recv(2, &RequestVote{
 		Term: 5,
 	}))
@@ -99,7 +99,7 @@ func TestStepHeartbeatRecordsLeader(t *testing.T) {
 	t.Parallel()
 
 	// Candidate hears a leader of the same term: follows it, keeps its vote.
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	n.becomeCandidate()
 	n.step(recv(2, &AppendEntries{
 		Term: 1,
