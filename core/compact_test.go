@@ -27,8 +27,8 @@ func followerWith(last, commit Index, threshold uint64) *nodeState {
 			Content: EntryPropose{Data: []byte("x")},
 		})
 	}
-	n := newNodeState(1, []NodeID{2, 3}, &options{
-		persist:       Persist{Term: 1, Entries: entries},
+	n := newNodeState(1, &options{
+		persist:       Persist{Term: 1, Config: Config{Voters: []NodeID{2, 3}}, Entries: entries},
 		commit:        commit,
 		snapshotBytes: threshold,
 	})
@@ -205,9 +205,8 @@ func TestInstallSnapshotAsksRestoreOnly(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
-	if !n.volatile.isRestoring || n.volatile.restoringTerm != 1 {
-		t.Fatalf("restoring = %v@%d, want true@1",
-			n.volatile.isRestoring, n.volatile.restoringTerm)
+	if n.volatile.restoring == nil || n.volatile.restoring.LastIncludedTerm != 1 {
+		t.Fatalf("restoring = %+v, want non-nil@1", n.volatile.restoring)
 	}
 	if n.persistent.log.snapshotIndex != 0 || n.volatile.commitIndex != 2 {
 		t.Fatalf("snapshot %d, commit %d: want log and commit unchanged",
@@ -239,8 +238,8 @@ func TestInstallSnapshotAlreadyCommittedAnswersNow(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
-	if n.volatile.isRestoring {
-		t.Fatal("isRestoring = true, want false")
+	if n.volatile.restoring != nil {
+		t.Fatal("restoring != nil, want nil")
 	}
 }
 
@@ -260,8 +259,8 @@ func TestRestoredSuccessInstallsThenAnswers(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
-	if n.volatile.isRestoring {
-		t.Fatal("isRestoring = true, want false")
+	if n.volatile.restoring != nil {
+		t.Fatal("restoring != nil, want nil")
 	}
 }
 
@@ -273,7 +272,7 @@ func TestRestoredFailureDropsIt(t *testing.T) {
 	if got := n.step(&Restored{Index: 10, Success: false}); len(got) != 0 {
 		t.Fatalf("got %+v, want no output", got)
 	}
-	if n.volatile.isRestoring || n.persistent.log.snapshotIndex != 0 {
+	if n.volatile.restoring != nil || n.persistent.log.snapshotIndex != 0 {
 		t.Fatal("want restore dropped and log unchanged")
 	}
 

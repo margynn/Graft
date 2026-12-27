@@ -125,15 +125,18 @@ func decodeConfig(b *[]byte) core.Config {
 	if countVoters > rem || countLearners > rem-countVoters {
 		panic("invalid config count")
 	}
-	c := core.Config{
-		Voters:   make([]core.NodeID, 0, countVoters),
-		Learners: make([]core.NodeID, 0, countLearners),
+	var c core.Config
+	if countVoters > 0 {
+		c.Voters = make([]core.NodeID, 0, countVoters)
+		for range countVoters {
+			c.Voters = append(c.Voters, core.NodeID(uvarint(b)))
+		}
 	}
-	for range countVoters {
-		c.Voters = append(c.Voters, core.NodeID(uvarint(b)))
-	}
-	for range countLearners {
-		c.Learners = append(c.Learners, core.NodeID(uvarint(b)))
+	if countLearners > 0 {
+		c.Learners = make([]core.NodeID, 0, countLearners)
+		for range countLearners {
+			c.Learners = append(c.Learners, core.NodeID(uvarint(b)))
+		}
 	}
 	return c
 }
