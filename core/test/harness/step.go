@@ -61,7 +61,7 @@ func (c *C) apply(id core.NodeID, out []core.Output) error {
 	for _, o := range out {
 		switch e := o.(type) {
 		case *core.Persist:
-			if err := c.persist(m, *e, isLeader); err != nil {
+			if err := c.persist(m, e, isLeader); err != nil {
 				return err
 			}
 
@@ -80,7 +80,7 @@ func (c *C) apply(id core.NodeID, out []core.Output) error {
 			}
 			c.send(e)
 
-		case *core.ProposalResult:
+		case *core.Result:
 			// returned to the caller
 
 		case *core.Restore:
@@ -123,8 +123,8 @@ func (c *C) completeIO(id core.NodeID) error {
 
 // persist checks p against the disk, then writes it. Nil Entries: log unchanged;
 // otherwise the log is overwritten from Entries[0].Index.
-func (c *C) persist(m *member, p core.Persist, isLeader bool) error {
-	if err := checkState(m.disk.state, p); err != nil {
+func (c *C) persist(m *member, p *core.Persist, isLeader bool) error {
+	if err := checkState(&m.disk.state, p); err != nil {
 		return err
 	}
 	if p.SnapshotIndex < m.disk.state.SnapshotIndex {
@@ -152,7 +152,7 @@ func (c *C) persist(m *member, p core.Persist, isLeader bool) error {
 
 // persistSnapshot checks a base Persist: the snapshot holds committed entries only, and
 // no entry the node committed is lost. The disk keeps the full log (prefix from c.committed).
-func (c *C) persistSnapshot(m *member, p core.Persist) error {
+func (c *C) persistSnapshot(m *member, p *core.Persist) error {
 	x := p.SnapshotIndex
 	if x > core.Index(len(c.committed)) || c.committed[x-1].Term != p.SnapshotTerm {
 		return fmt.Errorf(

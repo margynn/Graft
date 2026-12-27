@@ -71,14 +71,14 @@ func TestNewNodeValidation(t *testing.T) {
 		{name: "single node", id: 1},
 		{name: "none id", id: None, peers: []NodeID{2}, want: ErrInvalidID},
 		{name: "none peer", id: 1, peers: []NodeID{None}, want: ErrInvalidPeers},
-		{name: "self in peers", id: 1, peers: []NodeID{1, 2}, want: ErrInvalidPeers},
+		{name: "self in voters", id: 1, peers: []NodeID{1, 2}},
 		{name: "duplicated peer", id: 1, peers: []NodeID{2, 2}, want: ErrInvalidPeers},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := NewNode(tt.id, WithState(Persist{Config: Config{Voters: tt.peers}}))
+			_, err := NewNode(tt.id, WithState(&Persist{Config: Config{Voters: tt.peers}}))
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("err=%v, want %v", err, tt.want)
 			}
@@ -90,7 +90,7 @@ func TestNewNodeClonesPeers(t *testing.T) {
 	t.Parallel()
 
 	voters := []NodeID{2, 3}
-	n, err := NewNode(1, WithState(Persist{Config: Config{Voters: voters}}))
+	n, err := NewNode(1, WithState(&Persist{Config: Config{Voters: voters}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestNewNodeRestore(t *testing.T) {
 		{Index: 2, Term: 3, Content: EntryNoop{}},
 	}
 	n, err := NewNode(1,
-		WithState(Persist{
+		WithState(&Persist{
 			Term:     3,
 			VotedFor: 2,
 			Config:   Config{Voters: []NodeID{2, 3}},
@@ -162,7 +162,7 @@ func TestNewNodeInvalidEntries(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := NewNode(1, WithState(Persist{Term: 2, Entries: tt.entries}))
+			_, err := NewNode(1, WithState(&Persist{Term: 2, Entries: tt.entries}))
 			if !errors.Is(err, ErrInvalidEntries) {
 				t.Fatalf("err=%v, want %v", err, ErrInvalidEntries)
 			}
@@ -194,7 +194,7 @@ func TestNewNodeCommitIndex(t *testing.T) {
 			t.Parallel()
 
 			n, err := NewNode(1,
-				WithState(Persist{Term: 1, Entries: tt.entries}),
+				WithState(&Persist{Term: 1, Entries: tt.entries}),
 				WithAppliedIndex(tt.commit),
 			)
 			if tt.wantErr {
@@ -243,7 +243,12 @@ func TestNewNodeRestoreSnapshot(t *testing.T) {
 			t.Parallel()
 
 			n, err := NewNode(1,
-				WithState(Persist{Term: 3, SnapshotIndex: 5, SnapshotTerm: 2, Entries: tt.entries}),
+				WithState(&Persist{
+					Term:          3,
+					SnapshotIndex: 5,
+					SnapshotTerm:  2,
+					Entries:       tt.entries,
+				}),
 				WithAppliedIndex(tt.applied),
 			)
 			if tt.wantErr {

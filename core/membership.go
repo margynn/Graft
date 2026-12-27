@@ -8,12 +8,11 @@ func (n *nodeState) onAddMember(in *AddMember) []Output {
 	if in.Node == n.id ||
 		n.hasPendingConfig() ||
 		!n.members.addLearner(in.Node) {
-		return []Output{&ProposalResult{
-			ID:       in.ID,
-			Accepted: false,
-			Leader:   n.lead,
-			Index:    0,
-			Term:     0,
+		return []Output{&Result{
+			ID:     in.ID,
+			Leader: n.lead,
+			Index:  0,
+			Term:   0,
 		}}
 	}
 	l.nextIndex[in.Node] = n.persistent.log.lastIndex() + 1
@@ -34,12 +33,11 @@ func (n *nodeState) onRemoveMember(in *RemoveMember) []Output {
 	if in.Node == n.id ||
 		n.hasPendingConfig() ||
 		!n.members.remove(in.Node) {
-		return []Output{&ProposalResult{
-			ID:       in.ID,
-			Accepted: false,
-			Leader:   n.lead,
-			Index:    0,
-			Term:     0,
+		return []Output{&Result{
+			ID:     in.ID,
+			Leader: n.lead,
+			Index:  0,
+			Term:   0,
 		}}
 	}
 	delete(l.nextIndex, in.Node)

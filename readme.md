@@ -28,7 +28,7 @@ Format: **Problem → Decision → Tradeoff**. Status: ✅ done
 ### ✅ Pure, synchronous state machine
 
 - **Problem:** Raft mixed with disk, network and timers is hard to test and reason about.
-- **Decision:** `*core.Node` has no I/O, no clock, and no mutex. `Step(Input) []Output` returns ordered effects (`Persist`, `Commit`, `Send`, `ProposalResult`, `Snapshot`, `Restore`) that the caller executes before dependent steps.
+- **Decision:** `*core.Node` has no I/O, no clock, and no mutex. `Step(Input) []Output` returns ordered effects (`Persist`, `Commit`, `Send`, `Result`, `Snapshot`, `Restore`) that the caller executes before dependent steps.
 - **Tradeoff:** single-goroutine ownership; commit latency includes leader fsync.
 
 ### ✅ Logical time

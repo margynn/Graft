@@ -9,7 +9,7 @@ import (
 )
 
 // EncodeSegment encodes p for Storage.Put.
-func EncodeSegment(p core.Persist) []byte {
+func EncodeSegment(p *core.Persist) []byte {
 	// Wire format:
 	//
 	//   segment = term:uvarint

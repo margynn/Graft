@@ -59,7 +59,7 @@ func TestSegmentRoundTrip(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := DecodeSegment(EncodeSegment(tt.p))
+			got, err := DecodeSegment(EncodeSegment(&tt.p))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,7 +73,7 @@ func TestSegmentRoundTrip(t *testing.T) {
 func TestDecodeSegmentInvalid(t *testing.T) {
 	t.Parallel()
 
-	valid := EncodeSegment(core.Persist{
+	valid := EncodeSegment(&core.Persist{
 		Term:    1,
 		Entries: []core.Entry{{Index: 1, Term: 1, Content: core.EntryPropose{Data: []byte("x")}}},
 	})

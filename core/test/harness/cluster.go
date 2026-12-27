@@ -76,14 +76,17 @@ func New(opts ...Option) (*C, error) {
 			SnapshotIndex: 0,
 			SnapshotTerm:  0,
 			Entries:       nil,
-			Config:        core.Config{Voters: c.ids},
+			Config: core.Config{
+				Voters:   c.ids,
+				Learners: nil,
+			},
 		}
 		node, err := core.NewNode(
 			id,
 			core.WithSeed(o.seed),
 			core.WithMaxBytePerMsg(64),
 			core.WithSnapshotThreshold(256),
-			core.WithState(state),
+			core.WithState(&state),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("node %d: %w", id, err)
@@ -146,7 +149,7 @@ func (c *C) Leaders() []core.NodeID {
 func (c *C) Installs() int { return c.installs }
 
 // Propose submits a random command to id and returns its result, or ErrCrashed.
-func (c *C) Propose(id core.NodeID) (*core.ProposalResult, error) {
+func (c *C) Propose(id core.NodeID) (*core.Result, error) {
 	if _, err := c.live(id); err != nil {
 		return nil, nil //nolint:nilerr,nilnil // do not fail the harness
 	}
@@ -170,10 +173,10 @@ func (c *C) Transfer(from, to core.NodeID) error {
 	return err
 }
 
-func (c *C) AddMember(id core.NodeID) (*core.ProposalResult, error) {
+func (c *C) AddMember(id core.NodeID) (*core.Result, error) {
 	leaders := c.Leaders()
 	if len(leaders) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // expected
 	}
 	if _, exists := c.nodes[id]; !exists {
 		node, err := core.NewNode(
@@ -186,34 +189,40 @@ func (c *C) AddMember(id core.NodeID) (*core.ProposalResult, error) {
 			return nil, fmt.Errorf("node %d: %w", id, err)
 		}
 		c.ids = append(c.ids, id)
-		c.nodes[id] = &member{raft: node}
+		c.nodes[id] = &member{
+			raft:   node,
+			commit: 0,
+			disk: disk{
+				state: core.Persist{
+					Term:          0,
+					VotedFor:      core.None,
+					SnapshotIndex: 0,
+					SnapshotTerm:  0,
+					Entries:       nil,
+					Config: core.Config{
+						Voters:   nil,
+						Learners: nil,
+					},
+				},
+			},
+			snapshotting: false,
+			restoring:    nil,
+		}
 	}
-	out, err := c.step(leaders[0], &core.AddMember{Node: id})
+
+	out, err := c.step(leaders[0], &core.AddMember{ID: 0, Node: id})
 	if err != nil {
 		return nil, err
 	}
 	return checkProposal(out)
 }
 
-func (c *C) RemoveMember(id core.NodeID) (*core.ProposalResult, error) {
+func (c *C) RemoveMember(id core.NodeID) (*core.Result, error) {
 	leaders := c.Leaders()
 	if len(leaders) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // expected
 	}
-	if _, exists := c.nodes[id]; !exists {
-		node, err := core.NewNode(
-			id,
-			core.WithSeed(c.rng.Uint64()),
-			core.WithMaxBytePerMsg(64),
-			core.WithSnapshotThreshold(256),
-		)
-		if err != nil {
-			return nil, fmt.Errorf("node %d: %w", id, err)
-		}
-		c.ids = append(c.ids, id)
-		c.nodes[id] = &member{raft: node}
-	}
-	out, err := c.step(leaders[0], &core.RemoveMember{Node: id})
+	out, err := c.step(leaders[0], &core.RemoveMember{ID: 0, Node: id})
 	if err != nil {
 		return nil, err
 	}

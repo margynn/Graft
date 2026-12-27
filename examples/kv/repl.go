@@ -257,10 +257,24 @@ func entryString(e core.Entry) string {
 	case core.EntryPropose:
 		var cmd command
 		if json.Unmarshal(en.Data, &cmd) == nil {
-			return fmt.Sprintf("%d@%d [command] %s %s %s=%q", e.Index, e.Term, cmd.ID, cmd.Op, cmd.Key, cmd.Value)
+			return fmt.Sprintf(
+				"%d@%d [command] %s %s %s=%q",
+				e.Index,
+				e.Term,
+				cmd.ID,
+				cmd.Op,
+				cmd.Key,
+				cmd.Value,
+			)
 		}
 	case core.EntryConfig:
-		return fmt.Sprintf("%d@%d [config] voters=%v learners=%v", e.Index, e.Term, en.Config.Voters, en.Config.Learners)
+		return fmt.Sprintf(
+			"%d@%d [config] voters=%v learners=%v",
+			e.Index,
+			e.Term,
+			en.Config.Voters,
+			en.Config.Learners,
+		)
 	}
 	panic("unreachable")
 }

@@ -10,14 +10,6 @@ import (
 // ErrChaos is returned by manual crash control when chaos crashes are enabled.
 var ErrChaos = errors.New("manual crash control conflicts with chaos crashes")
 
-// manual rejects manual crash control when chaos crashes or restarts nodes itself.
-func (c *C) manual() error {
-	if c.opts.chaos.Crash > 0 || c.opts.chaos.Restart > 0 {
-		return ErrChaos
-	}
-	return nil
-}
-
 func (c *C) crash(id core.NodeID) {
 	m := c.nodes[id]
 	m.raft, m.commit = nil, 0
@@ -34,7 +26,7 @@ func (c *C) restart(id core.NodeID) error {
 	node, err := core.NewNode(
 		id,
 		core.WithSeed(c.rng.Uint64()), // new timeouts on each boot, still deterministic
-		core.WithState(s),
+		core.WithState(&s),
 	)
 	if err != nil {
 		return fmt.Errorf("node %d restart: %w", id, err)

@@ -47,10 +47,14 @@ func WithSeed(seed uint64) Option {
 
 // WithState restores the last persisted Persist after a restart. Entries must start at
 // index 1 and be contiguous. The slice is cloned.
-func WithState(s Persist) Option {
+func WithState(s *Persist) Option {
 	return func(o *options) {
-		s.Entries = slices.Clone(s.Entries)
-		o.persist = s
+		if s == nil {
+			return
+		}
+		p := *s
+		p.Entries = slices.Clone(p.Entries)
+		o.persist = p
 	}
 }
 
@@ -81,30 +85,35 @@ func NewNode(id NodeID, opts ...Option) (*Node, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	// TODO: replace with validate config
-	// if err := validateMembers(id, peers); err != nil {
-	// 	return nil, err
-	// }
+	if err := validateConfig(id, o.persist.Config); err != nil {
+		return nil, err
+	}
 	if err := o.validateRestore(); err != nil {
 		return nil, err
 	}
 	return &Node{s: newNodeState(id, &o)}, nil
 }
 
-// // validateMembers checks id is not None and peers holds distinct ids, none None or id.
-// func validateMembers(id NodeID, peers []NodeID) error {
-// 	if id == None {
-// 		return fmt.Errorf("%w: %d is reserved (None)", ErrInvalidID, id)
-// 	}
-// 	seen := map[NodeID]bool{id: true}
-// 	for _, p := range peers {
-// 		if p == None || seen[p] {
-// 			return fmt.Errorf("%w: %d is None, self or duplicated", ErrInvalidPeers, p)
-// 		}
-// 		seen[p] = true
-// 	}
-// 	return nil
-// }
+// validateConfig checks id is not None and Voters/Learners hold distinct non-None ids.
+func validateConfig(id NodeID, cfg Config) error {
+	if id == None {
+		return fmt.Errorf("%w: %d is reserved (None)", ErrInvalidID, id)
+	}
+	seen := make(map[NodeID]bool, len(cfg.Voters)+len(cfg.Learners))
+	for _, p := range cfg.Voters {
+		if p == None || seen[p] {
+			return fmt.Errorf("%w: %d is None or duplicated", ErrInvalidPeers, p)
+		}
+		seen[p] = true
+	}
+	for _, p := range cfg.Learners {
+		if p == None || seen[p] {
+			return fmt.Errorf("%w: %d is None or duplicated", ErrInvalidPeers, p)
+		}
+		seen[p] = true
+	}
+	return nil
+}
 
 // validateRestore checks the restored log is contiguous from 1, with terms non-decreasing
 // and not above the hard state, and the commit index within it.
@@ -140,6 +149,7 @@ type Status struct {
 	ID        NodeID
 	Role      Role
 	Leader    NodeID // local view, None if unknown
+	Config    Config
 	Term      Term
 	Commit    Index
 	LastIndex Index
@@ -152,6 +162,7 @@ func (n *Node) Status() Status {
 		ID:        n.s.id,
 		Role:      n.s.role.kind(),
 		Leader:    n.s.lead,
+		Config:    n.s.persistent.config,
 		Term:      n.s.persistent.currentTerm,
 		Commit:    n.s.volatile.commitIndex,
 		LastIndex: n.s.persistent.log.lastIndex(),
@@ -366,8 +377,8 @@ func (n *nodeState) confirm(l *leader, from NodeID, index Index) {
 
 func (n *nodeState) rebuildMembers() {
 	cfg := n.persistent.config
-	for i := len(n.persistent.log.entries) - 1; i >= 0; i-- {
-		if c, ok := n.persistent.log.entries[i].Content.(EntryConfig); ok {
+	for _, v := range slices.Backward(n.persistent.log.entries) {
+		if c, ok := v.Content.(EntryConfig); ok {
 			cfg = c.Config
 			break
 		}

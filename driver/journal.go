@@ -95,7 +95,7 @@ func parseSegKey(key string) (uint64, error) {
 }
 
 // write durably appends p as seg/<next>.
-func (j *journal) write(ctx context.Context, p core.Persist) error {
+func (j *journal) write(ctx context.Context, p *core.Persist) error {
 	key := segKey(j.next)
 	if err := j.storage.Put(ctx, key, codec.EncodeSegment(p)); err != nil {
 		return fmt.Errorf("journal write %v: %w", key, err)

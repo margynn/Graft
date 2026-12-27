@@ -6,20 +6,20 @@ import (
 	"testing"
 )
 
-// proposalResult returns the single ProposalResult in out, wherever it is.
-func proposalResult(t *testing.T, out []Output) *ProposalResult {
+// proposalResult returns the single Result in out, wherever it is.
+func proposalResult(t *testing.T, out []Output) *Result {
 	t.Helper()
-	var res *ProposalResult
+	var res *Result
 	for _, o := range out {
-		if r, ok := o.(*ProposalResult); ok {
+		if r, ok := o.(*Result); ok {
 			if res != nil {
-				t.Fatalf("several ProposalResult in %+v", out)
+				t.Fatalf("several Result in %+v", out)
 			}
 			res = r
 		}
 	}
 	if res == nil {
-		t.Fatalf("no ProposalResult in %+v", out)
+		t.Fatalf("no Result in %+v", out)
 	}
 	return res
 }
@@ -37,9 +37,10 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	wantPersist := &Persist{
 		Term:     2,
 		VotedFor: 1,
+		Config:   Config{Voters: []NodeID{2, 3}},
 		Entries:  []Entry{{Content: EntryPropose{Data: []byte("x")}, Term: 2, Index: last + 1}},
 	}
-	want := &ProposalResult{Accepted: true, Index: last + 1, Term: 2, Leader: 1}
+	want := &Result{Index: last + 1, Term: 2, Leader: 1}
 	if !reflect.DeepEqual(got[0], wantPersist) {
 		t.Fatalf("got %+v, want %+v", got[1], wantPersist)
 	}
@@ -86,7 +87,7 @@ func TestProposeFollowerRejectsWithLeaderHint(t *testing.T) {
 	last := n.persistent.log.lastIndex()
 	got := n.step(&Propose{Data: []byte("x")})
 
-	want := []Output{&ProposalResult{Leader: 2}}
+	want := []Output{&Result{Leader: 2}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -101,7 +102,7 @@ func TestProposeUnknownLeader(t *testing.T) {
 	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	got := n.step(&Propose{Data: []byte("x")})
 
-	want := []Output{&ProposalResult{Leader: None}}
+	want := []Output{&Result{Leader: None}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -116,7 +117,7 @@ func TestProposeSingleNodeCommitsImmediately(t *testing.T) {
 	n.becomeLeader()
 	res := proposalResult(t, n.step(&Propose{Data: []byte("x")}))
 
-	if !res.Accepted {
+	if !res.Accepted() {
 		t.Fatalf("got %+v, want accepted", res)
 	}
 	if n.volatile.commitIndex != res.Index {

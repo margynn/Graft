@@ -43,6 +43,7 @@ func TestStepPersistsOnceFirst(t *testing.T) {
 		&Persist{
 			Term:     5,
 			VotedFor: 2,
+			Config:   Config{Voters: []NodeID{2, 3}},
 		},
 		n.send(2, &RequestVoteResponse{
 			Term:        5,

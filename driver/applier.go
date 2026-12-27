@@ -93,15 +93,26 @@ func (a *applier) apply(b commitBatch) error {
 		if e.Index <= a.applied {
 			continue // already applied
 		}
-		if propose, ok := e.Content.(core.EntryPropose); ok {
-			data, err := a.machine.Apply(e.Index, propose.Data)
+
+		switch c := e.Content.(type) {
+		case core.EntryNoop:
+			// nothing to do
+
+		case core.EntryPropose:
+			data, err := a.machine.Apply(e.Index, c.Data)
 			if err != nil {
 				return fmt.Errorf("apply %d: %w", e.Index, err)
 			}
 			if result, ok := b.results[e.Index]; ok {
 				result <- data
 			}
+
+		case core.EntryConfig:
+			if result, ok := b.results[e.Index]; ok {
+				result <- nil
+			}
 		}
+
 		a.applied = e.Index
 	}
 	a.gate.advance(a.applied)

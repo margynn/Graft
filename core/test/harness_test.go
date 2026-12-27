@@ -60,52 +60,9 @@ func FuzzHarness(f *testing.F) {
 			log.Fatal(err)
 		}
 
-		nextId := 1
-
+		nextID := core.NodeID(1)
 		for tick := range 30 * core.ElectionTicks {
-			ids := c.IDs()
-
-			if err := c.Tick(); err != nil {
-				t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
-			}
-
-			// Prefer a leader to keep the log growing; otherwise, target a random node.
-			targets := c.Leaders()
-			if len(targets) == 0 {
-				targets = ids
-			}
-			from := targets[rng.IntN(len(targets))]
-			to := ids[rng.IntN(len(ids))]
-
-			// 50% chance to propose data
-			if c.Chance(50) {
-				if _, err := c.Propose(from); err != nil {
-					t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
-				}
-			}
-
-			// 10% chance to transfer leader
-			if c.Chance(10) {
-				if err := c.Transfer(from, to); err != nil {
-					t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
-				}
-			}
-
-			// 15% chance to add a new member
-			if c.Chance(15) && len(ids) <= maxNodes {
-				nextId += 1
-				if _, err := c.AddMember(core.NodeID(nextId)); err != nil {
-					t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
-				}
-			}
-
-			// 10% chance to remove a member
-			if c.Chance(10) {
-				id := ids[rng.IntN(len(ids))]
-				if _, err := c.RemoveMember(core.NodeID(id)); err != nil {
-					t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
-				}
-			}
+			nextID = fuzzTick(t, c, rng, seed, tick, nextID, maxNodes)
 		}
 
 		var term core.Term
@@ -121,4 +78,52 @@ func FuzzHarness(f *testing.F) {
 			c.Installs(),
 		)
 	})
+}
+
+func fuzzTick(
+	t *testing.T,
+	c *harness.C,
+	rng *rand.Rand,
+	seed uint64,
+	tick int,
+	nextID core.NodeID,
+	maxNodes int,
+) core.NodeID {
+	t.Helper()
+	ids := c.IDs()
+
+	if err := c.Tick(); err != nil {
+		t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+	}
+
+	// Prefer a leader to keep the log growing; otherwise, target a random node.
+	targets := c.Leaders()
+	if len(targets) == 0 {
+		targets = ids
+	}
+	from := targets[rng.IntN(len(targets))]
+	to := ids[rng.IntN(len(ids))]
+
+	if c.Chance(50) {
+		if _, err := c.Propose(from); err != nil {
+			t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+		}
+	}
+	if c.Chance(10) {
+		if err := c.Transfer(from, to); err != nil {
+			t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+		}
+	}
+	if c.Chance(15) && len(ids) <= maxNodes {
+		nextID++
+		if _, err := c.AddMember(nextID); err != nil {
+			t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+		}
+	}
+	if c.Chance(10) {
+		if _, err := c.RemoveMember(to); err != nil {
+			t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+		}
+	}
+	return nextID
 }

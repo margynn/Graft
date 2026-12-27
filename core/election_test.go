@@ -18,7 +18,7 @@ func TestElectionTimeoutStartsPreVote(t *testing.T) {
 	t.Parallel()
 
 	// Pre-vote first: term and vote unchanged, so no PersistState.
-	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{1, 2, 3}}}})
 	got := tickUntil(n)
 
 	pv := &PreVote{
@@ -39,7 +39,7 @@ func TestElectionTimeoutStartsPreVote(t *testing.T) {
 func TestSingleNodeBecomesLeader(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{1}}}})
 	tickUntil(n)
 	if n.role.kind() != RoleLeader {
 		t.Fatalf("role=%s, want leader", n.role.kind())
@@ -123,7 +123,7 @@ func TestPreVoteRejectedWithLiveLeader(t *testing.T) {
 func TestPreVoteMajorityStartsElection(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{1, 2, 3}}}})
 	tickUntil(n)
 	out := n.step(recv(2, &PreVoteResponse{
 		Term:        1,
@@ -169,6 +169,7 @@ func TestTakeLeadAppendsNoOp(t *testing.T) {
 	wantPersist := &Persist{
 		Term:     2,
 		VotedFor: 1,
+		Config:   Config{Voters: []NodeID{2, 3}},
 		Entries:  []Entry{noop},
 	}
 	if !reflect.DeepEqual(out[0], wantPersist) {
@@ -199,7 +200,7 @@ func TestTakeLeadAppendsNoOp(t *testing.T) {
 func TestSingleNodeCommitsNoOp(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{1}}}})
 	out := tickUntil(n)
 	if n.role.kind() != RoleLeader {
 		t.Fatalf("role=%s, want leader", n.role.kind())

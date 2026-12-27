@@ -256,7 +256,7 @@ func TestStepPersistsAppendedEntriesFirst(t *testing.T) {
 	got := n.step(recv(2, &AppendEntries{Term: 1, Entries: entries}))
 
 	want := []Output{
-		&Persist{Term: 1, Entries: entries},
+		&Persist{Term: 1, Config: Config{Voters: []NodeID{2, 3}}, Entries: entries},
 		n.send(2, &AppendEntriesResponse{Term: 1, MatchIndex: 2, Success: true}),
 	}
 	if !reflect.DeepEqual(got, want) {

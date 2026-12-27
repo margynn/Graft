@@ -114,16 +114,18 @@ type Send struct {
 	Envelope
 }
 
-// ProposalResult indicate the response from a proposal. When not Accepted, Leader is the
+// Result indicate the response from a proposal. When not Accepted, Leader is the
 // known leader to redirect to (None if unknown); Leader equal to the node that rejected
 // means the leader itself rejected the proposal (empty Data).
-type ProposalResult struct { // TODO: rename en Result
-	ID       uint64
-	Accepted bool
-	Index    Index
-	Term     Term
-	Leader   NodeID
+type Result struct {
+	ID     uint64
+	Index  Index
+	Term   Term
+	Leader NodeID
 }
+
+// Accepted reports whether the proposal was appended to the log.
+func (r *Result) Accepted() bool { return r.Index != 0 }
 
 // Snapshot asks the caller to snapshot its state machine, emitted once the log exceeds
 // the threshold (see WithSnapshotThreshold). At most one is in flight: the caller must
@@ -138,9 +140,9 @@ type Restore struct {
 	Index Index
 }
 
-func (*Persist) isOutput()        {}
-func (*Commit) isOutput()         {}
-func (*Send) isOutput()           {}
-func (*ProposalResult) isOutput() {}
-func (*Snapshot) isOutput()       {}
-func (*Restore) isOutput()        {}
+func (*Persist) isOutput()  {}
+func (*Commit) isOutput()   {}
+func (*Send) isOutput()     {}
+func (*Result) isOutput()   {}
+func (*Snapshot) isOutput() {}
+func (*Restore) isOutput()  {}

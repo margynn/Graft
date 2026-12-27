@@ -26,8 +26,7 @@ type loop struct {
 	requests chan<- core.Output // Snapshot, Restore
 	replies  <-chan core.Input  // Snapshotted, Restored
 
-	nextID   uint64
-	inflight map[uint64]proposal   // waiting for ProposalResult, by ID
+	inflight map[uint64]proposal   // waiting for Result, by ID
 	pending  map[core.Index]waiter // accepted, waiting for Commit, by index
 
 	sender  sender
@@ -56,7 +55,8 @@ func (l *loop) run(ctx context.Context) error {
 		case req := <-l.reqc:
 			in = req
 		case p := <-l.proposec:
-			in = l.propose(p)
+			l.inflight[p.id] = p
+			in = p.input
 		case in = <-l.replies:
 		case <-ctx.Done():
 			return nil
@@ -72,7 +72,7 @@ func (l *loop) run(ctx context.Context) error {
 			case input := <-l.reqc:
 				batch = append(batch, input)
 			case p := <-l.proposec:
-				batch = append(batch, l.propose(p))
+				batch = append(batch, p.input)
 			default:
 				break drain
 			}
@@ -81,16 +81,6 @@ func (l *loop) run(ctx context.Context) error {
 		if err := l.step(ctx, batch); err != nil {
 			return err
 		}
-	}
-}
-
-// propose registers p's reply and returns its input.
-func (l *loop) propose(p proposal) core.Input {
-	l.nextID++
-	l.inflight[l.nextID] = p
-	return &core.Propose{
-		ID:   l.nextID,
-		Data: p.data,
 	}
 }
 
@@ -112,17 +102,19 @@ func (l *loop) step(ctx context.Context, inputs []core.Input) error {
 				VotedFor:      core.None,
 				SnapshotIndex: 0,
 				SnapshotTerm:  0,
+				Config:        core.Config{Voters: nil, Learners: nil},
 				Entries:       nil,
 			}
 		}
-		mergePersist(persist, *p)
+		mergePersist(persist, p)
 	})
 	if persist != nil {
-		if err := l.journal.write(ctx, *persist); err != nil {
+		if err := l.journal.write(ctx, persist); err != nil {
 			return err
 		}
 	}
-	l.publishStatus()
+	s := l.node.Status()
+	l.status.Store(&s)
 
 	// 2. Then everything else, now that it is durable.
 	each(outs, l.onProposalResult)
@@ -142,29 +134,10 @@ func each[T core.Output](outs []core.Output, fn func(T)) {
 	}
 }
 
-// handled lists every Output kind step performs. Never called: it exists for the
-// gochecksumtype linter, which fails when the core adds a kind, so step cannot drop it
-// silently. Add a phase to step, then the kind here.
-var _ = handled
-
-func handled(o core.Output) {
-	switch o.(type) {
-	case *core.Persist, *core.Send, *core.ProposalResult, *core.Commit,
-		*core.Restore, *core.Snapshot:
-	}
-}
-
-// publishStatus exposes the node's status to D.Status, only if it changed.
-func (l *loop) publishStatus() {
-	if s := l.node.Status(); s != *l.status.Load() {
-		l.status.Store(&s)
-	}
-}
-
 // mergePersist folds p into acc, as if both were written in order: the last Term and
 // VotedFor win, and p's entries replace acc's suffix from their first index on.
-func mergePersist(acc *core.Persist, p core.Persist) {
-	acc.Term, acc.VotedFor = p.Term, p.VotedFor
+func mergePersist(acc, p *core.Persist) {
+	acc.Term, acc.VotedFor, acc.Config = p.Term, p.VotedFor, p.Config
 	if p.SnapshotIndex > acc.SnapshotIndex { // base: replaces the whole log
 		acc.SnapshotIndex, acc.SnapshotTerm = p.SnapshotIndex, p.SnapshotTerm
 		acc.Entries = p.Entries
@@ -230,14 +203,14 @@ func (l *loop) onCommit(ctx context.Context, entries []core.Entry) {
 	}
 }
 
-func (l *loop) onProposalResult(p *core.ProposalResult) {
+func (l *loop) onProposalResult(p *core.Result) {
 	prop, ok := l.inflight[p.ID]
 	if !ok {
 		return
 	}
 	delete(l.inflight, p.ID)
 	prop.accepted <- p
-	if !p.Accepted {
+	if !p.Accepted() {
 		return // Execute returns NotLeaderError
 	}
 	l.pending[p.Index] = waiter{

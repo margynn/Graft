@@ -131,6 +131,7 @@ func TestSnapshottedSuccessCompacts(t *testing.T) {
 		VotedFor:      None,
 		SnapshotIndex: 2,
 		SnapshotTerm:  1,
+		Config:        Config{Voters: []NodeID{2, 3}},
 		Entries:       []Entry{{Index: 3, Term: 1, Content: EntryPropose{Data: []byte("x")}}},
 	}}
 	if !reflect.DeepEqual(got, want) {
@@ -252,7 +253,14 @@ func TestRestoredSuccessInstallsThenAnswers(t *testing.T) {
 
 	// Persist first (durable before answering), then the answer, then the Commit.
 	want := []Output{
-		&Persist{Term: 1, VotedFor: None, SnapshotIndex: 10, SnapshotTerm: 1, Entries: nil},
+		&Persist{
+			Term:          1,
+			VotedFor:      None,
+			SnapshotIndex: 10,
+			SnapshotTerm:  1,
+			Config:        Config{Voters: []NodeID{2, 3}},
+			Entries:       nil,
+		},
 		n.send(2, &InstallSnapshotResponse{Term: 1, LastIncludedIndex: 10}),
 		&Commit{Index: 10, Entries: nil}, // restored, nothing left to apply
 	}

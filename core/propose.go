@@ -11,12 +11,11 @@ func (n *nodeState) onPropose(p *Propose) []Output {
 	}
 	if uint64(len(p.Data)) > n.maxBytePerMsg {
 		return []Output{
-			&ProposalResult{
-				ID:       p.ID,
-				Accepted: false,
-				Leader:   n.lead,
-				Index:    0,
-				Term:     0,
+			&Result{
+				ID:     p.ID,
+				Leader: n.lead,
+				Index:  0,
+				Term:   0,
 			},
 		}
 	}
@@ -28,7 +27,7 @@ func (n *nodeState) onPropose(p *Propose) []Output {
 	return n.appendConfigEntry(p.ID, e)
 }
 
-func (n *nodeState) checkLeader(id uint64) (*leader, *ProposalResult) {
+func (n *nodeState) checkLeader(id uint64) (*leader, *Result) {
 	l, ok := n.role.(*leader)
 	if ok && l.transferee == None {
 		return l, nil
@@ -37,23 +36,21 @@ func (n *nodeState) checkLeader(id uint64) (*leader, *ProposalResult) {
 	if ok && l.transferee != None {
 		leader = l.transferee
 	}
-	return nil, &ProposalResult{
-		ID:       id,
-		Accepted: false,
-		Leader:   leader,
-		Term:     0,
-		Index:    0,
+	return nil, &Result{
+		ID:     id,
+		Leader: leader,
+		Term:   0,
+		Index:  0,
 	}
 }
 
 func (n *nodeState) appendConfigEntry(id uint64, e Entry) []Output {
 	n.persistent.log.appendEntries([]Entry{e})
-	result := &ProposalResult{
-		ID:       id,
-		Accepted: true,
-		Leader:   n.id,
-		Index:    e.Index,
-		Term:     e.Term,
+	result := &Result{
+		ID:     id,
+		Leader: n.id,
+		Index:  e.Index,
+		Term:   e.Term,
 	}
 	return slices.Concat(
 		[]Output{result},
