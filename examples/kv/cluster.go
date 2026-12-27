@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -25,8 +24,6 @@ type cluster struct {
 	dir       string
 	peers     []core.NodeID // sorted
 	transport *transport
-	servers   []*http.Server
-	served    sync.WaitGroup
 
 	mu      sync.Mutex
 	drivers map[core.NodeID]*driver.D // nil while down
@@ -41,37 +38,18 @@ func (c *cluster) fsmPath(id core.NodeID) string {
 	return filepath.Join(c.dir, strconv.FormatUint(uint64(id), 10), "fsm.json")
 }
 
-// newCluster starts peers, with every node file under dir.
-func newCluster(dir string, peers []core.NodeID) (*cluster, error) {
-	t, err := newTransport(peers)
-	if err != nil {
-		return nil, err
-	}
+func newCluster(dir string) (*cluster, error) {
+	t := newTransport()
+	peer := core.NodeID(1)
 	c := &cluster{
 		dir:       dir,
-		peers:     slices.Sorted(slices.Values(peers)),
+		peers:     []core.NodeID{peer},
 		transport: t,
-		servers:   nil,
-		served:    sync.WaitGroup{},
 		mu:        sync.Mutex{},
 		drivers:   map[core.NodeID]*driver.D{},
 	}
-	for _, id := range c.peers {
-		srv, ln, err := t.server(id, func() *driver.D { return c.driver(id) })
-		if err != nil {
-			return nil, errors.Join(err, c.Close())
-		}
-		c.servers = append(c.servers, srv)
-		c.served.Go(func() {
-			if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-				slog.Error("serve", slog.Any("node", id), slog.Any("err", err))
-			}
-		})
-	}
-	for _, id := range c.peers {
-		if err := c.Restart(id); err != nil {
-			return nil, errors.Join(err, c.Close())
-		}
+	if err := c.Restart(peer, true); err != nil {
+		return nil, errors.Join(err, c.Close())
 	}
 	return c, nil
 }
@@ -84,10 +62,7 @@ func (c *cluster) Close() error {
 			errs = append(errs, err)
 		}
 	}
-	for _, srv := range c.servers {
-		errs = append(errs, srv.Close())
-	}
-	c.served.Wait()
+	errs = append(errs, c.transport.Close())
 	return errors.Join(errs...)
 }
 
@@ -104,11 +79,15 @@ func (c *cluster) Kill(id core.NodeID) error {
 }
 
 // Restart starts node id from its files. No-op if it is up.
-func (c *cluster) Restart(id core.NodeID) error {
+func (c *cluster) Restart(id core.NodeID, bootstrap bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	if c.drivers[id] != nil {
 		return nil
+	}
+	if err := c.transport.listen(id, func() *driver.D { return c.driver(id) }); err != nil {
+		return err
 	}
 	store, err := newStore(c.logDir(id))
 	if err != nil {
@@ -118,15 +97,20 @@ func (c *cluster) Restart(id core.NodeID) error {
 	if err != nil {
 		return err
 	}
-	d, err := driver.New(
-		id,
-		c.peers,
-		store,
-		c.transport,
-		machine,
+	opts := []driver.Option{
 		driver.WithLogger(slog.Default()),
 		driver.WithSnapshotThreshold(4096),
 		driver.WithSnapshotter(machine),
+	}
+	if bootstrap {
+		opts = append(opts, driver.WithBootstrap())
+	}
+	d, err := driver.New(
+		id,
+		store,
+		c.transport,
+		machine,
+		opts...,
 	)
 	if err != nil {
 		return fmt.Errorf("restart %d: %w", id, err)

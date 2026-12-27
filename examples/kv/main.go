@@ -3,12 +3,10 @@ package main
 import (
 	"log"
 	"os"
-
-	"github.com/margynn/graft/core"
 )
 
 func main() {
-	c, err := newCluster("data", []core.NodeID{1, 2, 3})
+	c, err := newCluster("data")
 	if err != nil {
 		log.Fatal(err)
 	}

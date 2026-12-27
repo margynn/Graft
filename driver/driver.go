@@ -80,6 +80,9 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("storage load: %w", err)
 	}
+	if journal.next == 0 && o.bootstrap {
+		state.Config = core.Config{Voters: []core.NodeID{id}}
+	}
 	index, err := machine.LastApplied(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("machine last applied: %w", err)

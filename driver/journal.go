@@ -68,7 +68,7 @@ func (j *journal) count(ctx context.Context) (uint64, uint64, error) {
 	var next, first uint64
 	found := false
 	for _, key := range keys {
-		if !strings.HasPrefix(key, segPrefix) {
+		if !strings.HasPrefix(key, "seg_") {
 			continue // other driver keys (meta, …)
 		}
 		i, err := parseSegKey(key)
@@ -84,16 +84,10 @@ func (j *journal) count(ctx context.Context) (uint64, uint64, error) {
 	return next, first, nil
 }
 
-const (
-	segPrefix  = "seg_"
-	snapPrefix = "snap_"
-	metaKey    = "meta"
-)
-
-func segKey(n uint64) string { return fmt.Sprintf(segPrefix+"%016x", n) }
+func segKey(n uint64) string { return fmt.Sprintf("seg_%016x", n) }
 
 func parseSegKey(key string) (uint64, error) {
-	n, err := strconv.ParseUint(strings.TrimPrefix(key, segPrefix), 16, 64)
+	n, err := strconv.ParseUint(strings.TrimPrefix(key, "seg_"), 16, 64)
 	if err != nil {
 		return 0, fmt.Errorf("invalid segment key %q: %w", key, err)
 	}
@@ -127,6 +121,7 @@ func build(segs []core.Persist) (core.Persist, error) {
 	for i, p := range segs {
 		state.Term = p.Term
 		state.VotedFor = p.VotedFor
+		state.Config = p.Config
 		if p.SnapshotIndex > state.SnapshotIndex { // base: resets the log
 			state.SnapshotIndex = p.SnapshotIndex
 			state.SnapshotTerm = p.SnapshotTerm

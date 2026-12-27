@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/margynn/graft/core"
@@ -15,55 +17,30 @@ import (
 )
 
 type transport struct {
-	nodes map[core.NodeID]string
-	lns   map[core.NodeID]net.Listener
+	mu      sync.RWMutex
+	nodes   map[core.NodeID]string
+	servers []*http.Server
+	served  sync.WaitGroup
 }
 
 var _ driver.Transport = (*transport)(nil)
 
-func newTransport(peers []core.NodeID) (*transport, error) {
-	// Listen on random ports
-	lns := make(map[core.NodeID]net.Listener, len(peers))
-	nodes := make(map[core.NodeID]string, len(peers))
-	for _, id := range peers {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			return nil, fmt.Errorf("listen: %w", err)
-		}
-		lns[id], nodes[id] = ln, ln.Addr().String()
-	}
+func newTransport() *transport {
 	return &transport{
-		nodes,
-		lns,
-	}, nil
+		nodes: map[core.NodeID]string{},
+	}
 }
 
-// Send implements [driver.Transport].
-func (t *transport) Send(ctx context.Context, to core.NodeID, payload []byte) error {
-	url := "http://" + t.nodes[to] + "/raft"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+// listen starts the HTTP server for node id if not already running.
+func (t *transport) listen(id core.NodeID, lookup func() *driver.D) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, ok := t.nodes[id]; ok {
+		return nil
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return fmt.Errorf("request: %w", err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("send %d: %w", to, err)
-	}
-	if err := resp.Body.Close(); err != nil {
-		return fmt.Errorf("close: %w", err)
-	}
-	return nil
-}
-
-// server returns the HTTP server of node id. lookup resolves the running driver on each
-// request (nil while the node is down), so a restarted node keeps its address.
-func (t *transport) server(
-	id core.NodeID,
-	lookup func() *driver.D,
-) (*http.Server, net.Listener, error) {
-	ln, ok := t.lns[id]
-	if !ok {
-		return nil, nil, errors.New("unknown node")
+		return fmt.Errorf("listen: %w", err)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /raft", func(w http.ResponseWriter, r *http.Request) {
@@ -82,5 +59,51 @@ func (t *transport) server(
 		}
 	})
 	//nolint:exhaustruct_v5 // stdlib struct: keep its defaults
-	return &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}, ln, nil
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	t.nodes[id] = ln.Addr().String()
+	t.servers = append(t.servers, srv)
+	t.served.Go(func() {
+		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("serve", slog.Any("node", id), slog.Any("err", err))
+		}
+	})
+	return nil
+}
+
+// Close stops all HTTP servers.
+func (t *transport) Close() error {
+	t.mu.Lock()
+	servers := t.servers
+	t.servers = nil
+	t.mu.Unlock()
+
+	var errs []error
+	for _, srv := range servers {
+		errs = append(errs, srv.Close())
+	}
+	t.served.Wait()
+	return errors.Join(errs...)
+}
+
+// Send implements [driver.Transport].
+func (t *transport) Send(ctx context.Context, to core.NodeID, payload []byte) error {
+	t.mu.RLock()
+	addr := t.nodes[to]
+	t.mu.RUnlock()
+	if addr == "" {
+		return fmt.Errorf("send %d: unknown node", to)
+	}
+	url := "http://" + addr + "/raft"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("request: %w", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("send %d: %w", to, err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		return fmt.Errorf("close: %w", err)
+	}
+	return nil
 }

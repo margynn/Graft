@@ -39,7 +39,7 @@ func newREPL(c *cluster, out io.Writer) *repl {
 		"kv list":   r.kvList,
 
 		"node kill":    r.onNode(r.c.Kill),
-		"node restart": r.onNode(r.c.Restart),
+		"node restart": r.onNode(func(id core.NodeID) error { return r.c.Restart(id, false) }),
 		"node status":  r.onNode(r.printStatus),
 		"node data":    r.onNode(r.printData),
 		"node log":     r.nodeLog,
@@ -49,6 +49,8 @@ func newREPL(c *cluster, out io.Writer) *repl {
 		"cluster diff":     r.clusterDiff,
 		"cluster transfer": r.clusterTransfer,
 		"cluster seed":     r.clusterSeed,
+		"cluster add":      nil,
+		"cluster remove":   nil,
 
 		"help": r.help,
 		"exit": exit,
@@ -249,11 +251,18 @@ func (r *repl) nodeLog(ctx context.Context, args []string) error {
 
 // entryString shows a proposed command decoded; the core only knows its size.
 func entryString(e core.Entry) string {
-	var cmd command
-	if p, ok := e.Content.(core.EntryPropose); ok && json.Unmarshal(p.Data, &cmd) == nil {
-		return fmt.Sprintf("%d@%d %s %s %s=%q", e.Index, e.Term, cmd.ID, cmd.Op, cmd.Key, cmd.Value)
+	switch en := e.Content.(type) {
+	case *core.EntryNoop:
+		return fmt.Sprintf("%d@%d [noop]")
+	case *core.EntryPropose:
+		var cmd command
+		if json.Unmarshal(en.Data, &cmd) == nil {
+			return fmt.Sprintf("%d@%d [command] %s %s %s=%q", e.Index, e.Term, cmd.ID, cmd.Op, cmd.Key, cmd.Value)
+		}
+	case *core.EntryConfig:
+		return fmt.Sprintf("%d@%d [config] voters=%v learners=%v", en.Config.Voters, en.Config.Learners)
 	}
-	return e.String()
+	panic("unreachable")
 }
 
 // --- cluster ---
