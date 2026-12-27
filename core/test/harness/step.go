@@ -7,16 +7,6 @@ import (
 	"github.com/margynn/graft/core"
 )
 
-// Ticks runs n rounds (see Tick), stopping at the first invariant violation.
-func (c *C) Ticks(n int) error {
-	for range n {
-		if err := c.Tick(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // Tick runs one round: chaos may crash or restart nodes, delayed messages may arrive,
 // every running node advances one tick, then the network delivers this tick's messages,
 // including the replies they trigger, until none is left. Messages held back by chaos
@@ -113,17 +103,17 @@ func (c *C) apply(id core.NodeID, out []core.Output) error {
 // occasionally failing to exercise retry paths.
 func (c *C) completeIO(id core.NodeID) error {
 	m := c.nodes[id]
-	if m.snapshotting && c.chance(50) {
+	if m.snapshotting && c.Chance(50) {
 		m.snapshotting = false
-		ok := c.chance(80)
+		ok := c.Chance(80)
 		if _, err := c.step(id, &core.Snapshotted{Index: m.commit, Success: ok}); err != nil {
 			return err
 		}
 	}
-	if m.restoring != nil && c.chance(50) {
+	if m.restoring != nil && c.Chance(50) {
 		idx := m.restoring.Index
 		m.restoring = nil
-		ok := c.chance(80)
+		ok := c.Chance(80)
 		if _, err := c.step(id, &core.Restored{Index: idx, Success: ok}); err != nil {
 			return err
 		}

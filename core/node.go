@@ -362,3 +362,18 @@ func (n *nodeState) confirm(l *leader, from NodeID, index Index) {
 	n.maybePromoteLearner(l, from)
 	l.acknowledge(from, index)
 }
+
+func (n *nodeState) setMembers(cfg Config) {
+	if l, ok := n.role.(*leader); ok {
+		for p := range n.members.all() {
+			if p == n.id {
+				continue
+			}
+			if _, exists := l.nextIndex[p]; !exists {
+				l.nextIndex[p] = n.persistent.log.lastIndex() + 1
+			}
+		}
+	}
+	n.persistent.config = cfg
+	n.members = newMembership(cfg)
+}

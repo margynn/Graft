@@ -83,9 +83,8 @@ func (n *nodeState) onRestored(m *Restored) []Output {
 	}
 	if m.Index > n.volatile.commitIndex { // else: caught up by AppendEntries meanwhile
 		n.persistent.log.install(m.Index, snap.LastIncludedTerm)
-		n.members = newMembership(snap.Config)
-		n.persistent.config = snap.Config
 		n.volatile.commitIndex = m.Index
+		n.setMembers(snap.Config)
 	}
 	if n.lead == None {
 		return nil // no leader to answer: the next one catches us up

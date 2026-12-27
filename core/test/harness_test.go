@@ -33,13 +33,6 @@ var seeds = []uint64{
 	0x0BAD_F00D,
 	0xA5A5_A5A5,
 	0x5A5A_5A5A,
-
-	// Fuzz targets
-	195948780,
-}
-
-func chance(rng *rand.Rand, percent int) bool {
-	return percent > 0 && rng.IntN(100) < percent
 }
 
 // FuzzHarness fuzzes the cluster and verifies all invariants.
@@ -48,11 +41,12 @@ func FuzzHarness(f *testing.F) {
 		f.Add(seed)
 	}
 
+	const maxNodes = 10
+
 	f.Fuzz(func(t *testing.T, seed uint64) {
 		rng := rand.New(rand.NewPCG(seed, 1))
 
 		c, err := harness.New(
-			5,
 			harness.WithSeed(seed),
 			harness.WithChaos(harness.ChaosConfig{
 				Drop:      20,
@@ -66,9 +60,11 @@ func FuzzHarness(f *testing.F) {
 			log.Fatal(err)
 		}
 
-		ids := c.IDs()
+		nextId := 1
 
 		for tick := range 30 * core.ElectionTicks {
+			ids := c.IDs()
+
 			if err := c.Tick(); err != nil {
 				t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
 			}
@@ -81,26 +77,45 @@ func FuzzHarness(f *testing.F) {
 			from := targets[rng.IntN(len(targets))]
 			to := ids[rng.IntN(len(ids))]
 
-			if chance(rng, 50) { // 50% chance to propose data
+			// 50% chance to propose data
+			if c.Chance(50) {
 				if _, err := c.Propose(from); err != nil {
 					t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
 				}
 			}
 
-			if chance(rng, 10) { // 10% chance to transfer leader {
+			// 10% chance to transfer leader
+			if c.Chance(10) {
 				if err := c.Transfer(from, to); err != nil {
+					t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+				}
+			}
+
+			// 15% chance to add a new member
+			if c.Chance(15) && len(ids) <= maxNodes {
+				nextId += 1
+				if _, err := c.AddMember(core.NodeID(nextId)); err != nil {
+					t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
+				}
+			}
+
+			// 10% chance to remove a member
+			if c.Chance(10) {
+				id := ids[rng.IntN(len(ids))]
+				if _, err := c.RemoveMember(core.NodeID(id)); err != nil {
 					t.Fatalf("seed=%d tick=%d: %v", seed, tick, err)
 				}
 			}
 		}
 
 		var term core.Term
-		for _, id := range ids {
+		for _, id := range c.IDs() {
 			term = max(term, c.Term(id))
 		}
 
-		t.Logf("seed=%d committed=%d term=%d installs=%d",
+		t.Logf("seed=%d nodes=%d committed=%d term=%d installs=%d",
 			seed,
+			len(c.IDs()),
 			c.CommittedCount(),
 			term,
 			c.Installs(),

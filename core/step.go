@@ -54,8 +54,7 @@ func (n *nodeState) step(in Input) []Output {
 		committed = n.persistent.log.between(lo, postCommitted)
 		for _, e := range committed {
 			if c, ok := e.Content.(EntryConfig); ok {
-				n.members = newMembership(c.Config)
-				n.persistent.config = c.Config
+				n.setMembers(c.Config)
 				configChanged = true
 			}
 		}
