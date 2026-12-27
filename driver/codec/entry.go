@@ -66,6 +66,8 @@ func appendEntry(b []byte, entry core.Entry) []byte {
 		b = appendConfig(b, e.Config)
 	case core.EntryPropose:
 		b = appendBlob(b, e.Data)
+	default:
+		panic(fmt.Sprintf("codec: encode unknown entry %T", e))
 	}
 	return b
 }
@@ -119,8 +121,8 @@ func appendConfig(b []byte, c core.Config) []byte {
 func decodeConfig(b *[]byte) core.Config {
 	countVoters := uvarint(b)
 	countLearners := uvarint(b)
-
-	if countVoters+countLearners > uint64(len(*b)) {
+	rem := uint64(len(*b))
+	if countVoters > rem || countLearners > rem-countVoters {
 		panic("invalid config count")
 	}
 	c := core.Config{

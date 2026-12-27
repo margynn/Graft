@@ -17,6 +17,7 @@ func EncodeSegment(p core.Persist) []byte {
 	//           | snapshotIndex:uvarint
 	//           | snapshotTerm:uvarint
 	//           | entries (see appendEntries)
+	//           | config (see appendConfig)
 	//           | crc32c:u32le
 	//
 	// CRC32C covers all preceding bytes.
