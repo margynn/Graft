@@ -157,7 +157,7 @@ func (r *repl) kvPut(ctx context.Context, args []string) error {
 		return errors.New("usage: kv put <key> <value>")
 	}
 	cmd := command{
-		ID:    rand.Text(),
+		ID:    rand.Text()[:6],
 		Op:    "put",
 		Key:   args[0],
 		Value: []byte(args[1]),
@@ -171,7 +171,7 @@ func (r *repl) kvDelete(ctx context.Context, args []string) error {
 		return errors.New("usage: kv delete <key>")
 	}
 	cmd := command{
-		ID:  rand.Text(),
+		ID:  rand.Text()[:6],
 		Op:  "delete",
 		Key: args[0],
 	}
@@ -252,15 +252,15 @@ func (r *repl) nodeLog(ctx context.Context, args []string) error {
 // entryString shows a proposed command decoded; the core only knows its size.
 func entryString(e core.Entry) string {
 	switch en := e.Content.(type) {
-	case *core.EntryNoop:
-		return fmt.Sprintf("%d@%d [noop]")
-	case *core.EntryPropose:
+	case core.EntryNoop:
+		return fmt.Sprintf("%d@%d [noop]", e.Index, e.Term)
+	case core.EntryPropose:
 		var cmd command
 		if json.Unmarshal(en.Data, &cmd) == nil {
 			return fmt.Sprintf("%d@%d [command] %s %s %s=%q", e.Index, e.Term, cmd.ID, cmd.Op, cmd.Key, cmd.Value)
 		}
-	case *core.EntryConfig:
-		return fmt.Sprintf("%d@%d [config] voters=%v learners=%v", en.Config.Voters, en.Config.Learners)
+	case core.EntryConfig:
+		return fmt.Sprintf("%d@%d [config] voters=%v learners=%v", e.Index, e.Term, en.Config.Voters, en.Config.Learners)
 	}
 	panic("unreachable")
 }
@@ -321,7 +321,7 @@ func (r *repl) clusterSeed(ctx context.Context, args []string) error {
 		}
 	}
 	for i := range n {
-		if err := r.kvPut(ctx, []string{fmt.Sprintf("key-%d", i), rand.Text()}); err != nil {
+		if err := r.kvPut(ctx, []string{fmt.Sprintf("key-%d", i), rand.Text()[:6]}); err != nil {
 			return err
 		}
 	}
