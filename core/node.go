@@ -225,6 +225,7 @@ func newNodeState(id NodeID, opts *options) *nodeState {
 		maxBytePerMsg:   maxBytePerMsg,
 		snapshotBytes:   opts.snapshotBytes,
 	}
+	n.rebuildMembers()
 	n.resetTimer()
 	return n
 }
@@ -294,7 +295,7 @@ func (n *nodeState) becomeLeader() {
 
 // quorum is the majority size of the voting cluster, self included.
 func (n *nodeState) quorum() int {
-	return (n.members.voters.len() + 1) / 2
+	return n.members.voters.len()/2 + 1
 }
 
 // checkQuorum reports whether a majority (self included) responded during the last
@@ -363,17 +364,20 @@ func (n *nodeState) confirm(l *leader, from NodeID, index Index) {
 	l.acknowledge(from, index)
 }
 
-func (n *nodeState) setMembers(cfg Config) {
+func (n *nodeState) rebuildMembers() {
+	cfg := n.persistent.config
+	for i := len(n.persistent.log.entries) - 1; i >= 0; i-- {
+		if c, ok := n.persistent.log.entries[i].Content.(EntryConfig); ok {
+			cfg = c.Config
+			break
+		}
+	}
+	n.members = newMembership(cfg)
 	if l, ok := n.role.(*leader); ok {
 		for p := range n.members.all() {
-			if p == n.id {
-				continue
-			}
-			if _, exists := l.nextIndex[p]; !exists {
+			if p != n.id && l.nextIndex[p] == 0 {
 				l.nextIndex[p] = n.persistent.log.lastIndex() + 1
 			}
 		}
 	}
-	n.persistent.config = cfg
-	n.members = newMembership(cfg)
 }
