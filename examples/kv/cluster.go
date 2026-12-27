@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -22,6 +23,7 @@ var errNodeDown = errors.New("node down")
 type cluster struct {
 	dir       string
 	peers     []core.NodeID
+	nextID    core.NodeID
 	transport *transport
 
 	mu      sync.Mutex
@@ -37,18 +39,39 @@ func (c *cluster) fsmPath(id core.NodeID) string {
 	return filepath.Join(c.dir, strconv.FormatUint(uint64(id), 10), "fsm.json")
 }
 
+func discoverPeers(dir string) []core.NodeID {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var ids []core.NodeID
+	for _, e := range entries {
+		if id, err := strconv.ParseUint(e.Name(), 10, 64); e.IsDir() && err == nil {
+			ids = append(ids, core.NodeID(id))
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 func newCluster(dir string) (*cluster, error) {
-	t := newTransport()
-	peer := core.NodeID(1)
+	peers := discoverPeers(dir)
+	bootstrap := len(peers) == 0
+	if bootstrap {
+		peers = []core.NodeID{1}
+	}
 	c := &cluster{
 		dir:       dir,
-		peers:     []core.NodeID{peer},
-		transport: t,
+		peers:     peers,
+		nextID:    slices.Max(peers) + 1,
+		transport: newTransport(),
 		mu:        sync.Mutex{},
 		drivers:   map[core.NodeID]*driver.D{},
 	}
-	if err := c.Restart(peer, true); err != nil {
-		return nil, errors.Join(err, c.Close())
+	for _, id := range c.peers {
+		if err := c.Restart(id, bootstrap); err != nil {
+			return nil, errors.Join(err, c.Close())
+		}
 	}
 	return c, nil
 }
@@ -205,7 +228,8 @@ func (c *cluster) Transfer(ctx context.Context, to core.NodeID) error {
 
 // Add starts a new node and adds it to the cluster via the leader.
 func (c *cluster) Add(ctx context.Context) (core.NodeID, error) {
-	id := slices.Max(c.peers) + 1
+	id := c.nextID
+	c.nextID++
 	c.peers = append(c.peers, id)
 	if err := c.Restart(id, false); err != nil {
 		return core.None, err
@@ -221,9 +245,9 @@ func (c *cluster) Add(ctx context.Context) (core.NodeID, error) {
 	return id, err
 }
 
-// Remove removes node id from the cluster via the leader.
+// Remove removes node id from the cluster via the leader, stops it, and deletes its data.
 func (c *cluster) Remove(ctx context.Context, id core.NodeID) error {
-	return c.onLeader(ctx, func(d *driver.D) error {
+	err := c.onLeader(ctx, func(d *driver.D) error {
 		p, err := d.RemoveMember(ctx, id)
 		if err != nil {
 			return err
@@ -231,6 +255,14 @@ func (c *cluster) Remove(ctx context.Context, id core.NodeID) error {
 		_, err = p.Wait(ctx)
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	if err := c.Kill(id); err != nil && !errors.Is(err, errNodeDown) {
+		return err
+	}
+	c.peers = slices.DeleteFunc(c.peers, func(p core.NodeID) bool { return p == id })
+	return os.RemoveAll(filepath.Join(c.dir, strconv.FormatUint(uint64(id), 10)))
 }
 
 // Data reads node id's state machine from disk (works while it is down).

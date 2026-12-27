@@ -224,3 +224,33 @@ func TestIgnoreUnknownMessageType(t *testing.T) {
 		}
 	}
 }
+
+func TestLaggingFollowerAcceptsUnknownLeader(t *testing.T) {
+	t.Parallel()
+
+	// Node 2 has a stale config {1, 2, 3}; node 4 is the new leader in {2, 3, 4, 5}.
+	n := newNodeState(2, &options{
+		persist: Persist{Term: 2, Config: Config{Voters: []NodeID{1, 2, 3}}},
+	})
+	newCfg := Config{Voters: []NodeID{2, 3, 4, 5}}
+	out := n.step(recv(4, &AppendEntries{
+		Term:         4,
+		LeaderCommit: 1,
+		Entries:      []Entry{{Index: 1, Term: 4, Content: EntryConfig{Config: newCfg}}},
+	}))
+
+	if n.lead != 4 || n.persistent.currentTerm != 4 {
+		t.Fatalf("lead=%d term=%d, want 4, 4", n.lead, n.persistent.currentTerm)
+	}
+	if !n.members.voters.contains(4) || !n.members.voters.contains(5) {
+		t.Fatalf("members not updated: %+v", n.members.toConfig())
+	}
+	if len(out) == 0 {
+		t.Fatal("expected outputs for accepted AppendEntries")
+	}
+
+	// Non-replication messages (e.g. RequestVote) from unknown peers are still ignored.
+	if got := n.step(recv(99, &RequestVote{Term: 10})); got != nil {
+		t.Fatalf("unknown peer RequestVote = %+v, want nil", got)
+	}
+}

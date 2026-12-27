@@ -286,20 +286,27 @@ func (r *repl) clusterLeader(context.Context, []string) error {
 	return nil
 }
 
-// clusterDiff: cluster diff. Compares every node's data to the first node's.
+// clusterDiff: cluster diff. Compares every node's data to the leader's (or first node's).
 func (r *repl) clusterDiff(context.Context, []string) error {
-	ref, err := r.c.Data(r.c.peers[0])
+	refID := r.c.Leader()
+	if refID == core.None {
+		refID = r.c.peers[0]
+	}
+	ref, err := r.c.Data(refID)
 	if err != nil {
 		return err
 	}
-	for _, id := range r.c.peers[1:] {
+	for _, id := range r.c.peers {
+		if id == refID {
+			continue
+		}
 		s, err := r.c.Data(id)
 		if err != nil {
 			return err
 		}
 		same := maps.EqualFunc(ref.Data, s.Data, bytes.Equal)
 		fmt.Fprintf(r.out, "node %d vs %d: same=%t index=%d/%d\n",
-			id, r.c.peers[0], same, s.Index, ref.Index)
+			id, refID, same, s.Index, ref.Index)
 	}
 	return nil
 }

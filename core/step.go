@@ -129,14 +129,10 @@ func (n *nodeState) onReceive(env Envelope) []Output {
 		return nil
 	}
 	// Only configured peers may affect elections, replication, or the current term.
-	if !n.members.contains(env.From) {
-		// Accept incomming install/appendEntries for a learner node
-		isNewLearner := n.members.len() == 0
-		accept := isNewLearner &&
-			(env.Message.Type() == MsgInstallSnapshot || env.Message.Type() == MsgAppendEntries)
-		if !accept {
-			return nil
-		}
+	if !n.members.contains(env.From) &&
+		env.Message.Type() != MsgAppendEntries &&
+		env.Message.Type() != MsgInstallSnapshot {
+		return nil
 	}
 	// Higher term: step down. The leader, if any, is recorded by onAppendEntries.
 	if t := env.Message.term(); t > n.persistent.currentTerm {
