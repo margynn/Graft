@@ -371,8 +371,8 @@ func (n *nodeState) confirm(l *leader, from NodeID, index Index) {
 	if index > n.persistent.log.lastIndex() {
 		return
 	}
-	n.maybePromoteLearner(l, from)
 	l.acknowledge(from, index)
+	n.maybePromoteLearner(l, from)
 }
 
 func (n *nodeState) rebuildMembers() {

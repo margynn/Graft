@@ -114,4 +114,5 @@ func (n *nodeState) maybePromoteLearner(l *leader, from NodeID) {
 		Term:    n.persistent.currentTerm,
 		Index:   n.persistent.log.lastIndex() + 1,
 	}})
+	n.members = next
 }

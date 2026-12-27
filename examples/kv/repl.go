@@ -45,7 +45,6 @@ func newREPL(c *cluster, out io.Writer) *repl {
 		"node log":     r.nodeLog,
 
 		"cluster status":   r.forAll(r.printStatus),
-		"cluster leader":   r.clusterLeader,
 		"cluster diff":     r.clusterDiff,
 		"cluster transfer": r.clusterTransfer,
 		"cluster seed":     r.clusterSeed,
@@ -350,7 +349,7 @@ func (r *repl) clusterAddMember(ctx context.Context, _ []string) error {
 }
 
 func (r *repl) clusterRemoveMember(ctx context.Context, args []string) error {
-	if len(args) > 1 {
+	if len(args) != 1 {
 		return errors.New("usage: cluster remove <id>")
 	}
 	id, err := parseID(args[0])
