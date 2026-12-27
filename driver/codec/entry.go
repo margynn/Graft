@@ -52,8 +52,9 @@ func appendEntry(b []byte, entry core.Entry) []byte {
 	//       len:uvarint
 	//       data:[len]
 	//
-	//     Membership
-	//       (empty, not implemented yet)
+	//     Config
+	//       (see appendConfig)
+	//
 	b = binary.AppendUvarint(b, uint64(entry.Index))
 	b = binary.AppendUvarint(b, uint64(entry.Term))
 	b = append(b, byte(entry.Content.Type()))
@@ -62,7 +63,7 @@ func appendEntry(b []byte, entry core.Entry) []byte {
 	case core.EntryNoop:
 		// no body
 	case core.EntryConfig:
-		// no body - yet
+		b = appendConfig(b, e.Config)
 	case core.EntryPropose:
 		b = appendBlob(b, e.Data)
 	}
@@ -80,7 +81,7 @@ func decodeEntry(b *[]byte) core.Entry {
 	case core.EntryTypeNoop:
 		content = core.EntryNoop{}
 	case core.EntryTypeConfig:
-		content = core.EntryConfig{} // not implemented yet
+		content = core.EntryConfig{Config: decodeConfig(b)}
 	case core.EntryTypePropose:
 		content = core.EntryPropose{Data: blob(b)}
 	default:
@@ -92,4 +93,45 @@ func decodeEntry(b *[]byte) core.Entry {
 		Term:    core.Term(term),
 		Content: content,
 	}
+}
+
+func appendConfig(b []byte, c core.Config) []byte {
+	// Wire format:
+	//
+	//   config = count_voters:uvarint
+	//            count_learners:uvarint
+	//            [voters:uvarint]
+	//            [learners:uvarint]
+	//
+	countVoters := len(c.Voters)
+	countLearners := len(c.Learners)
+	b = binary.AppendUvarint(b, uint64(countVoters))
+	b = binary.AppendUvarint(b, uint64(countLearners))
+	for _, e := range c.Voters {
+		b = binary.AppendUvarint(b, uint64(e))
+	}
+	for _, e := range c.Learners {
+		b = binary.AppendUvarint(b, uint64(e))
+	}
+	return b
+}
+
+func decodeConfig(b *[]byte) core.Config {
+	countVoters := uvarint(b)
+	countLearners := uvarint(b)
+
+	if countVoters+countLearners > uint64(len(*b)) {
+		panic("invalid config count")
+	}
+	c := core.Config{
+		Voters:   make([]core.NodeID, 0, countVoters),
+		Learners: make([]core.NodeID, 0, countLearners),
+	}
+	for range countVoters {
+		c.Voters = append(c.Voters, core.NodeID(uvarint(b)))
+	}
+	for range countLearners {
+		c.Learners = append(c.Learners, core.NodeID(uvarint(b)))
+	}
+	return c
 }

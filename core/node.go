@@ -294,7 +294,7 @@ func (n *nodeState) becomeLeader() {
 
 // quorum is the majority size of the voting cluster, self included.
 func (n *nodeState) quorum() int {
-	return (n.members.voters.len()+1)/2 + 1
+	return (n.members.voters.len() + 1) / 2
 }
 
 // checkQuorum reports whether a majority (self included) responded during the last
@@ -323,7 +323,7 @@ func (n *nodeState) advanceCommit() {
 			continue
 		}
 		count := 1 // The leader itself holds every entry in its log.
-		for peer := range n.members.all() {
+		for _, peer := range n.members.voters.all() {
 			if l.matchIndex[peer] >= index {
 				count++
 			}
@@ -345,7 +345,9 @@ func (n *nodeState) replyingLeader(from NodeID, term Term) (*leader, bool) {
 	if !n.members.contains(from) {
 		return nil, false
 	}
-	l.recentActive[from] = struct{}{}
+	if n.members.voters.contains(from) {
+		l.recentActive[from] = struct{}{}
+	}
 	return l, true
 }
 

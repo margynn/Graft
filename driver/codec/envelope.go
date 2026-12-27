@@ -54,6 +54,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 	//       leaderID:uvarint
 	//       lastIncludedIndex:uvarint
 	//       lastIncludedTerm:uvarint
+	//       config (see appendConfig)
 	//
 	//     InstallSnapshotResponse
 	//       term:uvarint
@@ -107,6 +108,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 		b = binary.AppendUvarint(b, uint64(m.LeaderID))
 		b = binary.AppendUvarint(b, uint64(m.LastIncludedIndex))
 		b = binary.AppendUvarint(b, uint64(m.LastIncludedTerm))
+		b = appendConfig(b, m.Config)
 
 	case *core.InstallSnapshotResponse:
 		b = binary.AppendUvarint(b, uint64(m.Term))
@@ -200,11 +202,13 @@ func decodeEnvelope(b *[]byte) core.Envelope {
 		leaderID := uvarint(b)
 		lastIncludedIndex := uvarint(b)
 		lastIncludedTerm := uvarint(b)
+		config := decodeConfig(b)
 		message = &core.InstallSnapshot{
 			Term:              core.Term(term),
 			LeaderID:          core.NodeID(leaderID),
 			LastIncludedIndex: core.Index(lastIncludedIndex),
 			LastIncludedTerm:  core.Term(lastIncludedTerm),
+			Config:            config,
 		}
 
 	case core.MsgInstallSnapshotResponse:

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -65,7 +64,6 @@ func (p *Proposal) Wait(ctx context.Context) ([]byte, error) {
 // New restores the node from storage and starts it. Call Stop to release resources.
 func New(
 	id core.NodeID,
-	peers []core.NodeID,
 	storage Storage,
 	transport Transport,
 	machine StateMachine,
@@ -96,10 +94,6 @@ func New(
 		index = state.SnapshotIndex
 	}
 
-	// safety: remove id from peers
-	if i := slices.Index(peers, id); i >= 0 {
-		peers = slices.Delete(slices.Clone(peers), i, i+1)
-	}
 	nodeOpts := []core.Option{
 		core.WithState(state),
 		core.WithAppliedIndex(index),
@@ -107,7 +101,7 @@ func New(
 	if o.snapshotter != nil { // without one, the core never asks for a Snapshot
 		nodeOpts = append(nodeOpts, core.WithSnapshotThreshold(o.snapshotThreshold))
 	}
-	node, err := core.NewNode(id, peers, nodeOpts...)
+	node, err := core.NewNode(id, nodeOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("node: %w", err)
 	}
