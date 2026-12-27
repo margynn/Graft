@@ -39,16 +39,17 @@ func newREPL(c *cluster, out io.Writer) *repl {
 		"kv list":   r.kvList,
 
 		"node kill":    r.onNode(r.c.Kill),
-		"node restart": r.onNode(r.c.Restart),
+		"node restart": r.onNode(func(id core.NodeID) error { return r.c.Restart(id, false) }),
 		"node status":  r.onNode(r.printStatus),
 		"node data":    r.onNode(r.printData),
 		"node log":     r.nodeLog,
 
 		"cluster status":   r.forAll(r.printStatus),
-		"cluster leader":   r.clusterLeader,
 		"cluster diff":     r.clusterDiff,
 		"cluster transfer": r.clusterTransfer,
 		"cluster seed":     r.clusterSeed,
+		"cluster add":      r.clusterAddMember,
+		"cluster remove":   r.clusterRemoveMember,
 
 		"help": r.help,
 		"exit": exit,
@@ -155,7 +156,7 @@ func (r *repl) kvPut(ctx context.Context, args []string) error {
 		return errors.New("usage: kv put <key> <value>")
 	}
 	cmd := command{
-		ID:    rand.Text(),
+		ID:    rand.Text()[:6],
 		Op:    "put",
 		Key:   args[0],
 		Value: []byte(args[1]),
@@ -169,7 +170,7 @@ func (r *repl) kvDelete(ctx context.Context, args []string) error {
 		return errors.New("usage: kv delete <key>")
 	}
 	cmd := command{
-		ID:  rand.Text(),
+		ID:  rand.Text()[:6],
 		Op:  "delete",
 		Key: args[0],
 	}
@@ -249,11 +250,32 @@ func (r *repl) nodeLog(ctx context.Context, args []string) error {
 
 // entryString shows a proposed command decoded; the core only knows its size.
 func entryString(e core.Entry) string {
-	var cmd command
-	if p, ok := e.Content.(core.EntryPropose); ok && json.Unmarshal(p.Data, &cmd) == nil {
-		return fmt.Sprintf("%d@%d %s %s %s=%q", e.Index, e.Term, cmd.ID, cmd.Op, cmd.Key, cmd.Value)
+	switch en := e.Content.(type) {
+	case core.EntryNoop:
+		return fmt.Sprintf("%d@%d [noop]", e.Index, e.Term)
+	case core.EntryPropose:
+		var cmd command
+		if json.Unmarshal(en.Data, &cmd) == nil {
+			return fmt.Sprintf(
+				"%d@%d [command] %s %s %s=%q",
+				e.Index,
+				e.Term,
+				cmd.ID,
+				cmd.Op,
+				cmd.Key,
+				cmd.Value,
+			)
+		}
+	case core.EntryConfig:
+		return fmt.Sprintf(
+			"%d@%d [config] voters=%v learners=%v",
+			e.Index,
+			e.Term,
+			en.Config.Voters,
+			en.Config.Learners,
+		)
 	}
-	return e.String()
+	panic("unreachable")
 }
 
 // --- cluster ---
@@ -264,20 +286,27 @@ func (r *repl) clusterLeader(context.Context, []string) error {
 	return nil
 }
 
-// clusterDiff: cluster diff. Compares every node's data to the first node's.
+// clusterDiff: cluster diff. Compares every node's data to the leader's (or first node's).
 func (r *repl) clusterDiff(context.Context, []string) error {
-	ref, err := r.c.Data(r.c.peers[0])
+	refID := r.c.Leader()
+	if refID == core.None {
+		refID = r.c.peers[0]
+	}
+	ref, err := r.c.Data(refID)
 	if err != nil {
 		return err
 	}
-	for _, id := range r.c.peers[1:] {
+	for _, id := range r.c.peers {
+		if id == refID {
+			continue
+		}
 		s, err := r.c.Data(id)
 		if err != nil {
 			return err
 		}
 		same := maps.EqualFunc(ref.Data, s.Data, bytes.Equal)
 		fmt.Fprintf(r.out, "node %d vs %d: same=%t index=%d/%d\n",
-			id, r.c.peers[0], same, s.Index, ref.Index)
+			id, refID, same, s.Index, ref.Index)
 	}
 	return nil
 }
@@ -312,11 +341,29 @@ func (r *repl) clusterSeed(ctx context.Context, args []string) error {
 		}
 	}
 	for i := range n {
-		if err := r.kvPut(ctx, []string{fmt.Sprintf("key-%d", i), rand.Text()}); err != nil {
+		if err := r.kvPut(ctx, []string{fmt.Sprintf("key-%d", i), rand.Text()[:6]}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (r *repl) clusterAddMember(ctx context.Context, _ []string) error {
+	if _, err := r.c.Add(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *repl) clusterRemoveMember(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: cluster remove <id>")
+	}
+	id, err := parseID(args[0])
+	if err != nil {
+		return err
+	}
+	return r.c.Remove(ctx, id)
 }
 
 // --- repl ---

@@ -52,16 +52,22 @@ func appendEntry(b []byte, entry core.Entry) []byte {
 	//       len:uvarint
 	//       data:[len]
 	//
-	//     Membership
-	//       (empty, not implemented yet)
+	//     Config
+	//       (see appendConfig)
+	//
 	b = binary.AppendUvarint(b, uint64(entry.Index))
 	b = binary.AppendUvarint(b, uint64(entry.Term))
 	b = append(b, byte(entry.Content.Type()))
 
 	switch e := entry.Content.(type) {
-	case core.EntryNoop, core.EntryMembership: // no body
+	case core.EntryNoop:
+		// no body
+	case core.EntryConfig:
+		b = appendConfig(b, e.Config)
 	case core.EntryPropose:
 		b = appendBlob(b, e.Data)
+	default:
+		panic(fmt.Sprintf("codec: encode unknown entry %T", e))
 	}
 	return b
 }
@@ -76,8 +82,8 @@ func decodeEntry(b *[]byte) core.Entry {
 	switch typ := core.EntryType(u8(b)); typ {
 	case core.EntryTypeNoop:
 		content = core.EntryNoop{}
-	case core.EntryTypeMembership:
-		content = core.EntryMembership{} // not implemented yet
+	case core.EntryTypeConfig:
+		content = core.EntryConfig{Config: decodeConfig(b)}
 	case core.EntryTypePropose:
 		content = core.EntryPropose{Data: blob(b)}
 	default:
@@ -89,4 +95,48 @@ func decodeEntry(b *[]byte) core.Entry {
 		Term:    core.Term(term),
 		Content: content,
 	}
+}
+
+func appendConfig(b []byte, c core.Config) []byte {
+	// Wire format:
+	//
+	//   config = count_voters:uvarint
+	//            count_learners:uvarint
+	//            [voters:uvarint]
+	//            [learners:uvarint]
+	//
+	countVoters := len(c.Voters)
+	countLearners := len(c.Learners)
+	b = binary.AppendUvarint(b, uint64(countVoters))
+	b = binary.AppendUvarint(b, uint64(countLearners))
+	for _, e := range c.Voters {
+		b = binary.AppendUvarint(b, uint64(e))
+	}
+	for _, e := range c.Learners {
+		b = binary.AppendUvarint(b, uint64(e))
+	}
+	return b
+}
+
+func decodeConfig(b *[]byte) core.Config {
+	countVoters := uvarint(b)
+	countLearners := uvarint(b)
+	rem := uint64(len(*b))
+	if countVoters > rem || countLearners > rem-countVoters {
+		panic("invalid config count")
+	}
+	var c core.Config
+	if countVoters > 0 {
+		c.Voters = make([]core.NodeID, 0, countVoters)
+		for range countVoters {
+			c.Voters = append(c.Voters, core.NodeID(uvarint(b)))
+		}
+	}
+	if countLearners > 0 {
+		c.Learners = make([]core.NodeID, 0, countLearners)
+		for range countLearners {
+			c.Learners = append(c.Learners, core.NodeID(uvarint(b)))
+		}
+	}
+	return c
 }

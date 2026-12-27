@@ -35,6 +35,10 @@ func (n *nodeState) appendEntries(m *AppendEntries) AppendEntriesResponse {
 		panic("graft: AppendEntries overwrote a committed entry")
 	}
 
+	if from != 0 {
+		n.rebuildMembers()
+	}
+
 	// A partial RPC confirms only its covered prefix. It must neither commit
 	// an unconfirmed suffix nor undo entries already known to be committed.
 	indexLastNewEntry := m.PrevLogIndex + Index(len(m.Entries))

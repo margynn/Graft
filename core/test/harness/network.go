@@ -7,14 +7,14 @@ func (c *C) send(s *core.Send) {
 	if !c.reachable(s.Envelope) {
 		return // unplugged: always dropped, chaos never sees it
 	}
-	if c.chance(c.opts.chaos.Drop) {
+	if c.Chance(c.opts.chaos.Drop) {
 		return // plugged but bad cable: sometimes dropped
 	}
-	if c.chance(c.opts.chaos.Duplicate) {
+	if c.Chance(c.opts.chaos.Duplicate) {
 		// The copy arrives a tick later or more: no duplicate storm within one tick.
 		c.delayed = append(c.delayed, s.Envelope)
 	}
-	if c.chance(c.opts.chaos.Delay) {
+	if c.Chance(c.opts.chaos.Delay) {
 		c.delayed = append(c.delayed, s.Envelope) // latency
 		return
 	}
@@ -25,7 +25,7 @@ func (c *C) send(s *core.Send) {
 func (c *C) release() {
 	var still []core.Envelope
 	for _, env := range c.delayed {
-		if c.chance(c.opts.chaos.Delay) {
+		if c.Chance(c.opts.chaos.Delay) {
 			still = append(still, env) // late again
 		} else {
 			c.inflight = append(c.inflight, env)
@@ -37,7 +37,7 @@ func (c *C) release() {
 // deliver processes this tick's messages in FIFO order (sometimes shuffled under chaos)
 // until the queue is empty.
 func (c *C) deliver() error {
-	if c.chance(c.opts.chaos.Shuffle) {
+	if c.Chance(c.opts.chaos.Shuffle) {
 		c.rng.Shuffle(len(c.inflight), func(i, j int) {
 			c.inflight[i], c.inflight[j] = c.inflight[j], c.inflight[i]
 		})

@@ -49,8 +49,8 @@ type disk struct {
 	state core.Persist
 }
 
-// New returns a cluster of n nodes with ids 1..n, all followers at term 0.
-func New(n int, opts ...Option) (*C, error) {
+// New returns a cluster of a single node with id:1.
+func New(opts ...Option) (*C, error) {
 	var o options
 	for _, opt := range opts {
 		opt(&o)
@@ -59,8 +59,8 @@ func New(n int, opts ...Option) (*C, error) {
 		return nil, err
 	}
 	c := &C{
-		ids:       makeIDs(n),
-		nodes:     make(map[core.NodeID]*member, n),
+		ids:       []core.NodeID{1},
+		nodes:     make(map[core.NodeID]*member, 1),
 		inflight:  nil,
 		delayed:   nil,
 		leaders:   make(map[core.Term]core.NodeID),
@@ -70,12 +70,23 @@ func New(n int, opts ...Option) (*C, error) {
 		installs:  0,
 	}
 	for _, id := range c.ids {
+		state := core.Persist{
+			Term:          0,
+			VotedFor:      core.None,
+			SnapshotIndex: 0,
+			SnapshotTerm:  0,
+			Entries:       nil,
+			Config: core.Config{
+				Voters:   c.ids,
+				Learners: nil,
+			},
+		}
 		node, err := core.NewNode(
 			id,
-			peers(c.ids, id),
 			core.WithSeed(o.seed),
 			core.WithMaxBytePerMsg(64),
 			core.WithSnapshotThreshold(256),
+			core.WithState(&state),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("node %d: %w", id, err)
@@ -85,36 +96,10 @@ func New(n int, opts ...Option) (*C, error) {
 			commit:       0,
 			snapshotting: false,
 			restoring:    nil,
-			disk: disk{
-				state: core.Persist{
-					Term:          0,
-					VotedFor:      core.None,
-					SnapshotIndex: 0,
-					SnapshotTerm:  0,
-					Entries:       nil,
-				},
-			},
+			disk:         disk{state: state},
 		}
 	}
 	return c, nil
-}
-
-func makeIDs(n int) []core.NodeID {
-	ids := make([]core.NodeID, n)
-	for i := range ids {
-		ids[i] = core.NodeID(i + 1)
-	}
-	return ids
-}
-
-func peers(ids []core.NodeID, id core.NodeID) []core.NodeID {
-	peers := make([]core.NodeID, 0, len(ids)-1)
-	for _, peer := range ids {
-		if peer != id {
-			peers = append(peers, peer)
-		}
-	}
-	return peers
 }
 
 // live returns the running node id, or ErrCrashed.
@@ -129,15 +114,6 @@ func (c *C) live(id core.NodeID) (*member, error) {
 // IDs returns the node ids.
 func (c *C) IDs() []core.NodeID { return c.ids }
 
-// Role returns the role of id, or ErrCrashed.
-func (c *C) Role(id core.NodeID) (core.Role, error) {
-	m, err := c.live(id)
-	if err != nil {
-		return 0, err
-	}
-	return m.raft.Status().Role, nil
-}
-
 // Leader returns the leader known by id, or ErrCrashed.
 func (c *C) Leader(id core.NodeID) (core.NodeID, error) {
 	m, err := c.live(id)
@@ -148,13 +124,14 @@ func (c *C) Leader(id core.NodeID) (core.NodeID, error) {
 }
 
 // Term returns the persisted term of id. It survives crashes.
-func (c *C) Term(id core.NodeID) core.Term { return c.nodes[id].disk.state.Term }
-
-// Commit returns the commit index of id; 0 while crashed.
-func (c *C) Commit(id core.NodeID) core.Index { return c.nodes[id].commit }
+func (c *C) Term(id core.NodeID) core.Term {
+	return c.nodes[id].disk.state.Term
+}
 
 // CommittedCount returns the number of entries committed by the cluster.
-func (c *C) CommittedCount() int { return len(c.committed) }
+func (c *C) CommittedCount() int {
+	return len(c.committed)
+}
 
 // Leaders returns the running, non-isolated nodes that believe they are leader.
 func (c *C) Leaders() []core.NodeID {
@@ -172,7 +149,7 @@ func (c *C) Leaders() []core.NodeID {
 func (c *C) Installs() int { return c.installs }
 
 // Propose submits a random command to id and returns its result, or ErrCrashed.
-func (c *C) Propose(id core.NodeID) (*core.ProposalResult, error) {
+func (c *C) Propose(id core.NodeID) (*core.Result, error) {
 	if _, err := c.live(id); err != nil {
 		return nil, nil //nolint:nilerr,nilnil // do not fail the harness
 	}
@@ -196,6 +173,62 @@ func (c *C) Transfer(from, to core.NodeID) error {
 	return err
 }
 
+func (c *C) AddMember(id core.NodeID) (*core.Result, error) {
+	leaders := c.Leaders()
+	if len(leaders) == 0 {
+		return nil, nil //nolint:nilnil // expected
+	}
+	if _, exists := c.nodes[id]; !exists {
+		node, err := core.NewNode(
+			id,
+			core.WithSeed(c.rng.Uint64()),
+			core.WithMaxBytePerMsg(64),
+			core.WithSnapshotThreshold(256),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("node %d: %w", id, err)
+		}
+		c.ids = append(c.ids, id)
+		c.nodes[id] = &member{
+			raft:   node,
+			commit: 0,
+			disk: disk{
+				state: core.Persist{
+					Term:          0,
+					VotedFor:      core.None,
+					SnapshotIndex: 0,
+					SnapshotTerm:  0,
+					Entries:       nil,
+					Config: core.Config{
+						Voters:   nil,
+						Learners: nil,
+					},
+				},
+			},
+			snapshotting: false,
+			restoring:    nil,
+		}
+	}
+
+	out, err := c.step(leaders[0], &core.AddMember{ID: 0, Node: id})
+	if err != nil {
+		return nil, err
+	}
+	return checkProposal(out)
+}
+
+func (c *C) RemoveMember(id core.NodeID) (*core.Result, error) {
+	leaders := c.Leaders()
+	if len(leaders) == 0 {
+		return nil, nil //nolint:nilnil // expected
+	}
+	out, err := c.step(leaders[0], &core.RemoveMember{ID: 0, Node: id})
+	if err != nil {
+		return nil, err
+	}
+	return checkProposal(out)
+}
+
 func randomBytes(r *rand.Rand, n int) []byte {
 	b := make([]byte, n)
 	for i := range b {
@@ -206,6 +239,6 @@ func randomBytes(r *rand.Rand, n int) []byte {
 
 // chance draws a fault with probability percent/100. A zero percent never draws, so a
 // disabled fault does not consume randomness.
-func (c *C) chance(percent int) bool {
+func (c *C) Chance(percent int) bool {
 	return percent > 0 && c.rng.IntN(100) < percent
 }

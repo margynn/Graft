@@ -9,7 +9,7 @@ import (
 
 // checkState checks a Persist against the previous one (Figure 2): currentTerm never
 // decreases (§5.1), and votedFor changes within a term only from None (§5.2).
-func checkState(old, next core.Persist) error {
+func checkState(old, next *core.Persist) error {
 	if next.Term < old.Term {
 		return fmt.Errorf("term decreases: %d -> %d", old.Term, next.Term)
 	}

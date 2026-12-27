@@ -18,7 +18,7 @@ func TestElectionTimeoutStartsPreVote(t *testing.T) {
 	t.Parallel()
 
 	// Pre-vote first: term and vote unchanged, so no PersistState.
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{1, 2, 3}}}})
 	got := tickUntil(n)
 
 	pv := &PreVote{
@@ -39,7 +39,7 @@ func TestElectionTimeoutStartsPreVote(t *testing.T) {
 func TestSingleNodeBecomesLeader(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, nil, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{1}}}})
 	tickUntil(n)
 	if n.role.kind() != RoleLeader {
 		t.Fatalf("role=%s, want leader", n.role.kind())
@@ -87,7 +87,9 @@ func TestRequestVote(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			n := newNodeState(1, []NodeID{2, 3}, &options{})
+			n := newNodeState(1, &options{
+				persist: Persist{Config: Config{Voters: []NodeID{1, 2, 3}}},
+			})
 			tt.setup(n)
 			out := n.step(recv(2, &tt.req))
 
@@ -104,7 +106,7 @@ func TestRequestVote(t *testing.T) {
 func TestPreVoteRejectedWithLiveLeader(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{1, 2, 3}}}})
 	n.step(recv(2, &AppendEntries{
 		Term: 1,
 	}))
@@ -123,7 +125,7 @@ func TestPreVoteRejectedWithLiveLeader(t *testing.T) {
 func TestPreVoteMajorityStartsElection(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{1, 2, 3}}}})
 	tickUntil(n)
 	out := n.step(recv(2, &PreVoteResponse{
 		Term:        1,
@@ -142,7 +144,7 @@ func TestPreVoteMajorityStartsElection(t *testing.T) {
 // the Step in which it wins with peer 2's vote (self + 2 = majority of 3).
 func wonElection(t *testing.T) (*nodeState, []Output) {
 	t.Helper()
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	n.persistent.log = raftLog{
 		entries: []Entry{{Index: 1, Term: 1, Content: EntryPropose{Data: []byte("x")}}},
 	}
@@ -169,6 +171,7 @@ func TestTakeLeadAppendsNoOp(t *testing.T) {
 	wantPersist := &Persist{
 		Term:     2,
 		VotedFor: 1,
+		Config:   Config{Voters: []NodeID{2, 3}},
 		Entries:  []Entry{noop},
 	}
 	if !reflect.DeepEqual(out[0], wantPersist) {
@@ -199,7 +202,7 @@ func TestTakeLeadAppendsNoOp(t *testing.T) {
 func TestSingleNodeCommitsNoOp(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, nil, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{1}}}})
 	out := tickUntil(n)
 	if n.role.kind() != RoleLeader {
 		t.Fatalf("role=%s, want leader", n.role.kind())

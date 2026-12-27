@@ -6,20 +6,20 @@ import (
 	"testing"
 )
 
-// proposalResult returns the single ProposalResult in out, wherever it is.
-func proposalResult(t *testing.T, out []Output) *ProposalResult {
+// proposalResult returns the single Result in out, wherever it is.
+func proposalResult(t *testing.T, out []Output) *Result {
 	t.Helper()
-	var res *ProposalResult
+	var res *Result
 	for _, o := range out {
-		if r, ok := o.(*ProposalResult); ok {
+		if r, ok := o.(*Result); ok {
 			if res != nil {
-				t.Fatalf("several ProposalResult in %+v", out)
+				t.Fatalf("several Result in %+v", out)
 			}
 			res = r
 		}
 	}
 	if res == nil {
-		t.Fatalf("no ProposalResult in %+v", out)
+		t.Fatalf("no Result in %+v", out)
 	}
 	return res
 }
@@ -31,15 +31,16 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	last := n.persistent.log.lastIndex()
 	got := n.step(&Propose{Data: []byte("x")})
 
-	if len(got) != 2+n.peers.len() {
-		t.Fatalf("got %d outputs, want %d", len(got), 2+n.peers.len())
+	if len(got) != 2+n.members.len() {
+		t.Fatalf("got %d outputs, want %d", len(got), 2+n.members.len())
 	}
 	wantPersist := &Persist{
 		Term:     2,
 		VotedFor: 1,
+		Config:   Config{Voters: []NodeID{2, 3}},
 		Entries:  []Entry{{Content: EntryPropose{Data: []byte("x")}, Term: 2, Index: last + 1}},
 	}
-	want := &ProposalResult{Accepted: true, Index: last + 1, Term: 2, Leader: 1}
+	want := &Result{Index: last + 1, Term: 2, Leader: 1}
 	if !reflect.DeepEqual(got[0], wantPersist) {
 		t.Fatalf("got %+v, want %+v", got[1], wantPersist)
 	}
@@ -50,7 +51,8 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 	if len(e) != 1 || !bytes.Equal(proposeData(e[0]), []byte("x")) || e[0].Term != 2 {
 		t.Fatalf("log tail = %+v", e)
 	}
-	for i, p := range n.peers.all() {
+	i := 0
+	for p := range n.members.all() {
 		s, ok := got[2+i].(*Send)
 		if !ok || s.To != p {
 			t.Fatalf("output %d = %+v, want Send to %d", 2+i, got[2+i], p)
@@ -59,6 +61,7 @@ func TestProposeLeaderAppendsAndReplicates(t *testing.T) {
 		if !ok || len(ae.Entries) == 0 || ae.Entries[len(ae.Entries)-1].Index != last+1 {
 			t.Fatalf("Send to %d does not carry the new entry: %+v", p, s.Message)
 		}
+		i++
 	}
 	if n.volatile.commitIndex > last {
 		t.Fatal("committed without a quorum")
@@ -79,12 +82,12 @@ func TestProposeIndexesIncrease(t *testing.T) {
 func TestProposeFollowerRejectsWithLeaderHint(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	n.lead = 2
 	last := n.persistent.log.lastIndex()
 	got := n.step(&Propose{Data: []byte("x")})
 
-	want := []Output{&ProposalResult{Leader: 2}}
+	want := []Output{&Result{Leader: 2}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -96,10 +99,10 @@ func TestProposeFollowerRejectsWithLeaderHint(t *testing.T) {
 func TestProposeUnknownLeader(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	got := n.step(&Propose{Data: []byte("x")})
 
-	want := []Output{&ProposalResult{Leader: None}}
+	want := []Output{&Result{Leader: None}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -108,13 +111,13 @@ func TestProposeUnknownLeader(t *testing.T) {
 func TestProposeSingleNodeCommitsImmediately(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, nil, &options{})
+	n := newNodeState(1, &options{})
 	n.persistent.currentTerm = 1
 	n.becomeCandidate()
 	n.becomeLeader()
 	res := proposalResult(t, n.step(&Propose{Data: []byte("x")}))
 
-	if !res.Accepted {
+	if !res.Accepted() {
 		t.Fatalf("got %+v, want accepted", res)
 	}
 	if n.volatile.commitIndex != res.Index {
@@ -125,7 +128,7 @@ func TestProposeSingleNodeCommitsImmediately(t *testing.T) {
 func TestProposeSingleNodeEmitsCommitLast(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, nil, &options{})
+	n := newNodeState(1, &options{})
 	n.persistent.currentTerm = 1
 	n.becomeCandidate()
 	n.becomeLeader()

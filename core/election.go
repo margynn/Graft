@@ -11,8 +11,11 @@ func (n *nodeState) preCampaign() []Output {
 	if n.quorum() == 1 {
 		return n.campaign()
 	}
-	out := make([]Output, 0, n.peers.len())
-	for _, p := range n.peers.all() {
+	out := make([]Output, 0, n.members.len())
+	for _, p := range n.members.voters.all() {
+		if p == n.id {
+			continue
+		}
 		out = append(out, n.send(p, &PreVote{
 			Term:         n.persistent.currentTerm + 1,
 			LastLogIndex: n.persistent.log.lastIndex(),
@@ -32,8 +35,11 @@ func (n *nodeState) campaign() []Output {
 		n.becomeLeader()
 		return n.heartbeat()
 	}
-	out := make([]Output, 0, n.peers.len())
-	for _, p := range n.peers.all() {
+	out := make([]Output, 0, n.members.len())
+	for _, p := range n.members.voters.all() {
+		if p == n.id {
+			continue
+		}
 		out = append(out, n.send(p, &RequestVote{
 			Term:         n.persistent.currentTerm,
 			LastLogIndex: n.persistent.log.lastIndex(),
@@ -46,6 +52,9 @@ func (n *nodeState) campaign() []Output {
 // onRequestVote decides whether to vote for a candidate (§5.2, §5.4.1). The reply always
 // carries our term, so a stale candidate learns it is behind.
 func (n *nodeState) onRequestVote(from NodeID, m *RequestVote) []Output {
+	if !n.members.voters.contains(n.id) || !n.members.voters.contains(from) {
+		return nil
+	}
 	p := &n.persistent
 
 	// Only vote in our current term: a lower term is a stale candidate; a higher one was
@@ -74,9 +83,10 @@ func (n *nodeState) onRequestVote(from NodeID, m *RequestVote) []Output {
 // onRequestVoteResponse counts votes; a majority makes us leader (§5.2).
 func (n *nodeState) onRequestVoteResponse(from NodeID, m *RequestVoteResponse) []Output {
 	// Ignore if no longer candidate (won or stepped down), a late reply from an older
-	// election, or a refusal.
+	// election, a non-voter, or a refusal.
 	c, isCandidate := n.role.(*candidate)
-	if !isCandidate || m.Term != n.persistent.currentTerm || !m.VoteGranted {
+	if !isCandidate || m.Term != n.persistent.currentTerm ||
+		!m.VoteGranted || !n.members.voters.contains(from) {
 		return nil
 	}
 	c.granted[from] = struct{}{} // a set: a duplicated response counts once
@@ -105,6 +115,9 @@ func (n *nodeState) isUpToDate(term Term, index Index) bool {
 // the pre-candidate can match it; a refusal replies with our term so a stale
 // pre-candidate catches up (see PreVoteResponse.term).
 func (n *nodeState) onPreVote(from NodeID, m *PreVote) []Output {
+	if !n.members.voters.contains(n.id) || !n.members.voters.contains(from) {
+		return nil
+	}
 	p := &n.persistent
 
 	// The proposed term must be ahead of ours, otherwise the real RequestVote would fail.
@@ -135,9 +148,10 @@ func (n *nodeState) onPreVote(from NodeID, m *PreVote) []Output {
 // onPreVoteResponse counts pre-votes; a majority starts the real election.
 func (n *nodeState) onPreVoteResponse(from NodeID, m *PreVoteResponse) []Output {
 	// Ignore if no longer polling (stepped down or already campaigning), a late reply
-	// from an older poll (grants carry our proposed term), or a refusal.
+	// from an older poll (grants carry our proposed term), a non-voter, or a refusal.
 	c, isPreCandidate := n.role.(*preCandidate)
-	if !isPreCandidate || m.Term != n.persistent.currentTerm+1 || !m.VoteGranted {
+	if !isPreCandidate || m.Term != n.persistent.currentTerm+1 ||
+		!m.VoteGranted || !n.members.voters.contains(from) {
 		return nil
 	}
 	c.granted[from] = struct{}{} // a set: a duplicated response counts once

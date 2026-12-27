@@ -56,12 +56,24 @@ type Restored struct {
 	Success bool
 }
 
+type AddMember struct {
+	ID   uint64
+	Node NodeID
+}
+
+type RemoveMember struct {
+	ID   uint64
+	Node NodeID
+}
+
 func (*Tick) isInput()               {}
 func (*Receive) isInput()            {}
 func (*Propose) isInput()            {}
 func (*TransferLeadership) isInput() {}
 func (*Snapshotted) isInput()        {}
 func (*Restored) isInput()           {}
+func (*AddMember) isInput()          {}
+func (*RemoveMember) isInput()       {}
 
 // ---- Outputs ----
 
@@ -72,6 +84,11 @@ type Output interface {
 	isOutput()
 }
 
+type Config struct {
+	Voters   []NodeID
+	Learners []NodeID
+}
+
 // Persist is the persistent state changed by one Step (Figure 2). It must be stable
 // before any Send or Commit of that Step. At most one, first in Outputs.
 type Persist struct {
@@ -79,6 +96,7 @@ type Persist struct {
 	VotedFor      NodeID
 	SnapshotIndex Index
 	SnapshotTerm  Term
+	Config        Config
 	Entries       []Entry // replaces the log from Entries[0].Index on; nil if unchanged
 }
 
@@ -96,16 +114,18 @@ type Send struct {
 	Envelope
 }
 
-// ProposalResult indicate the response from a proposal. When not Accepted, Leader is the
+// Result indicate the response from a proposal. When not Accepted, Leader is the
 // known leader to redirect to (None if unknown); Leader equal to the node that rejected
 // means the leader itself rejected the proposal (empty Data).
-type ProposalResult struct {
-	ID       uint64
-	Accepted bool
-	Index    Index
-	Term     Term
-	Leader   NodeID
+type Result struct {
+	ID     uint64
+	Index  Index
+	Term   Term
+	Leader NodeID
 }
+
+// Accepted reports whether the proposal was appended to the log.
+func (r *Result) Accepted() bool { return r.Index != 0 }
 
 // Snapshot asks the caller to snapshot its state machine, emitted once the log exceeds
 // the threshold (see WithSnapshotThreshold). At most one is in flight: the caller must
@@ -120,9 +140,9 @@ type Restore struct {
 	Index Index
 }
 
-func (*Persist) isOutput()        {}
-func (*Commit) isOutput()         {}
-func (*Send) isOutput()           {}
-func (*ProposalResult) isOutput() {}
-func (*Snapshot) isOutput()       {}
-func (*Restore) isOutput()        {}
+func (*Persist) isOutput()  {}
+func (*Commit) isOutput()   {}
+func (*Send) isOutput()     {}
+func (*Result) isOutput()   {}
+func (*Snapshot) isOutput() {}
+func (*Restore) isOutput()  {}
