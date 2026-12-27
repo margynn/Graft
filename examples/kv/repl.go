@@ -49,8 +49,8 @@ func newREPL(c *cluster, out io.Writer) *repl {
 		"cluster diff":     r.clusterDiff,
 		"cluster transfer": r.clusterTransfer,
 		"cluster seed":     r.clusterSeed,
-		"cluster add":      nil,
-		"cluster remove":   nil,
+		"cluster add":      r.clusterAddMember,
+		"cluster remove":   r.clusterRemoveMember,
 
 		"help": r.help,
 		"exit": exit,
@@ -340,6 +340,24 @@ func (r *repl) clusterSeed(ctx context.Context, args []string) error {
 		}
 	}
 	return nil
+}
+
+func (r *repl) clusterAddMember(ctx context.Context, _ []string) error {
+	if _, err := r.c.Add(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *repl) clusterRemoveMember(ctx context.Context, args []string) error {
+	if len(args) > 1 {
+		return errors.New("usage: cluster remove <id>")
+	}
+	id, err := parseID(args[0])
+	if err != nil {
+		return err
+	}
+	return r.c.Remove(ctx, id)
 }
 
 // --- repl ---

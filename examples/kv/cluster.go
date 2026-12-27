@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/margynn/graft/core"
 	"github.com/margynn/graft/driver"
@@ -22,7 +21,7 @@ var errNodeDown = errors.New("node down")
 // Kill/Restart; only its driver changes.
 type cluster struct {
 	dir       string
-	peers     []core.NodeID // sorted
+	peers     []core.NodeID
 	transport *transport
 
 	mu      sync.Mutex
@@ -141,34 +140,41 @@ func (c *cluster) Leader() core.NodeID {
 	return leader
 }
 
-// Execute runs cmd on the leader, following NotLeaderError hints, until ctx is done. It
-// retries only what is safe to retry (NotLeaderError, ErrProposalLost, node down).
-func (c *cluster) Execute(ctx context.Context, cmd []byte) ([]byte, error) {
-	target := c.Leader()
-	for i := 0; ; i++ {
-		if target == core.None {
-			target = c.peers[i%len(c.peers)] // leader unknown: try the next node
+// onLeader retries fn on the current leader while errors are retryable
+// (NotLeaderError, ErrProposalLost, node down) until ctx is done.
+func (c *cluster) onLeader(ctx context.Context, fn func(*driver.D) error) error {
+	for {
+		d := c.driver(c.Leader())
+		var err error
+		if d == nil {
+			err = errNodeDown
+		} else {
+			err = fn(d)
 		}
-		out, err := c.ExecuteOn(ctx, target, cmd)
+		if err == nil {
+			return nil
+		}
 		var nl *driver.NotLeaderError
-		switch {
-		case err == nil:
-			return out, nil
-		case errors.As(err, &nl) && nl.Leader != core.None && nl.Leader != target:
-			target = nl.Leader // redirect now
-			continue
-		case errors.As(err, &nl), errors.Is(err, driver.ErrProposalLost),
-			errors.Is(err, errNodeDown):
-			target = c.Leader()
-		default:
-			return nil, err // outcome unknown: do not retry
+		if !errors.As(err, &nl) &&
+			!errors.Is(err, driver.ErrProposalLost) &&
+			!errors.Is(err, errNodeDown) {
+			return err
 		}
-		select { // election running: back off
-		case <-time.After(50 * time.Millisecond):
-		case <-ctx.Done():
-			return nil, fmt.Errorf("execute: %w", ctx.Err())
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 	}
+}
+
+// Execute runs cmd on the leader, retrying on NotLeaderError, ErrProposalLost, or node down.
+func (c *cluster) Execute(ctx context.Context, cmd []byte) ([]byte, error) {
+	var out []byte
+	err := c.onLeader(ctx, func(d *driver.D) error {
+		var err error
+		out, err = d.Execute(ctx, cmd)
+		return err
+	})
+	return out, err
 }
 
 // ExecuteOn runs cmd on node id, without redirection.
@@ -186,19 +192,45 @@ func (c *cluster) Transfer(ctx context.Context, to core.NodeID) error {
 		if c.Leader() == to {
 			return nil
 		}
-		if from := c.Leader(); from != core.None {
-			if d := c.driver(from); d != nil {
-				if err := d.Transfer(ctx, to); err != nil {
-					return err
-				}
+		if d := c.driver(c.Leader()); d != nil {
+			if err := d.Transfer(ctx, to); err != nil {
+				return err
 			}
 		}
-		select { // transfer or election running: back off, then re-check
-		case <-time.After(50 * time.Millisecond):
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return fmt.Errorf("transfer to %d: %w", to, ctx.Err())
 		}
 	}
+}
+
+// Add starts a new node and adds it to the cluster via the leader.
+func (c *cluster) Add(ctx context.Context) (core.NodeID, error) {
+	id := slices.Max(c.peers) + 1
+	c.peers = append(c.peers, id)
+	if err := c.Restart(id, false); err != nil {
+		return core.None, err
+	}
+	err := c.onLeader(ctx, func(d *driver.D) error {
+		p, err := d.AddMember(ctx, id)
+		if err != nil {
+			return err
+		}
+		_, err = p.Wait(ctx)
+		return err
+	})
+	return id, err
+}
+
+// Remove removes node id from the cluster via the leader.
+func (c *cluster) Remove(ctx context.Context, id core.NodeID) error {
+	return c.onLeader(ctx, func(d *driver.D) error {
+		p, err := d.RemoveMember(ctx, id)
+		if err != nil {
+			return err
+		}
+		_, err = p.Wait(ctx)
+		return err
+	})
 }
 
 // Data reads node id's state machine from disk (works while it is down).
