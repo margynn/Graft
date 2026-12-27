@@ -186,9 +186,8 @@ type persistentState struct {
 // the caller, which applies entries on Commit.
 type volatileState struct {
 	commitIndex    Index
-	isSnapshotting bool // Snapshot emitted, waiting for Snapshotted
-	isRestoring    bool // Restore emitted, waiting for Restored
-	restoringTerm  Term // term of the snapshot being restored, for log.install
+	isSnapshotting bool             // Snapshot emitted, waiting for Snapshotted
+	restoring      *InstallSnapshot // Restore emitted, waiting for Restored; nil if none
 }
 
 // newNodeState returns a follower at term 0. seed makes timeouts deterministic.
@@ -218,8 +217,7 @@ func newNodeState(id NodeID, opts *options) *nodeState {
 		volatile: volatileState{
 			commitIndex:    max(opts.commit, opts.persist.SnapshotIndex),
 			isSnapshotting: false,
-			isRestoring:    false,
-			restoringTerm:  0,
+			restoring:      nil,
 		},
 		lead:            None,
 		elapsed:         0,
@@ -275,6 +273,9 @@ func (n *nodeState) becomeLeader() {
 		recentActive:  make(map[NodeID]struct{}, n.members.len()),
 	}
 	for p := range n.members.all() {
+		if p == n.id {
+			continue
+		}
 		l.nextIndex[p] = n.persistent.log.lastIndex() + 1
 		l.matchIndex[p] = 0
 	}

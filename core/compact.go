@@ -52,13 +52,12 @@ func (n *nodeState) onInstallSnapshot(from NodeID, m *InstallSnapshot) []Output 
 	}
 
 	// 3. Already restoring: finish it first, whatever the leader now offers.
-	if n.volatile.isRestoring {
+	if n.volatile.restoring != nil {
 		return nil
 	}
 
 	// 4. Ask the caller to restore it. Log, commit and answer wait for Restored.
-	n.volatile.isRestoring = true
-	n.volatile.restoringTerm = m.LastIncludedTerm
+	n.volatile.restoring = m
 	return []Output{&Restore{From: from, Index: m.LastIncludedIndex}}
 }
 
@@ -74,15 +73,18 @@ func (n *nodeState) onInstallSnapshotResponse(from NodeID, m *InstallSnapshotRes
 // onRestored completes an InstallSnapshot once the caller restored the state machine:
 // only then does the log adopt the snapshot and the leader hear about it.
 func (n *nodeState) onRestored(m *Restored) []Output {
-	if !n.volatile.isRestoring {
+	snap := n.volatile.restoring
+	if snap == nil {
 		return nil // never asked
 	}
-	n.volatile.isRestoring = false
+	n.volatile.restoring = nil
 	if !m.Success {
 		return nil // the leader resends InstallSnapshot
 	}
 	if m.Index > n.volatile.commitIndex { // else: caught up by AppendEntries meanwhile
-		n.persistent.log.install(m.Index, n.volatile.restoringTerm)
+		n.persistent.log.install(m.Index, snap.LastIncludedTerm)
+		n.members = newMembership(snap.Config)
+		n.persistent.config = snap.Config
 		n.volatile.commitIndex = m.Index
 	}
 	if n.lead == None {

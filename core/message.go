@@ -197,6 +197,7 @@ type InstallSnapshot struct {
 	LeaderID          NodeID
 	LastIncludedIndex Index
 	LastIncludedTerm  Term
+	Config            Config
 }
 
 type InstallSnapshotResponse struct {

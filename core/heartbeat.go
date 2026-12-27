@@ -9,6 +9,9 @@ func (n *nodeState) heartbeat() []Output {
 	}
 	out := make([]Output, 0, n.members.len())
 	for p := range n.members.all() {
+		if p == n.id {
+			continue
+		}
 		out = append(out, n.sendAppendEntries(p, l.nextIndex[p]))
 	}
 	return out
@@ -25,6 +28,7 @@ func (n *nodeState) sendAppendEntries(to NodeID, next Index) Output {
 			LeaderID:          n.id,
 			LastIncludedIndex: n.persistent.log.snapshotIndex,
 			LastIncludedTerm:  n.persistent.log.snapshotTerm,
+			Config:            n.persistent.config,
 		})
 	}
 	prev := next - 1
