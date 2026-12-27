@@ -46,7 +46,7 @@ Format: **Problem → Decision → Tradeoff**. Status: ✅ done
 ### ✅ Restart via options
 
 - **Problem:** restore a node from durable state.
-- **Decision:** `WithState(Persist)` + `WithAppliedIndex(Index)`. `commitIndex` resumes at `applied`.
+- **Decision:** `WithState(*Persist)` + `WithAppliedIndex(Index)`. `commitIndex` resumes at `applied`; `driver.WithBootstrap()` initializes a fresh single-node cluster.
 - **Tradeoff:** uncommitted/unapplied volatile state is reconstructed via Raft.
 
 ## Protocol
@@ -75,6 +75,12 @@ Format: **Problem → Decision → Tradeoff**. Status: ✅ done
 - **Decision:** `core` decides when (`Snapshot`/`Restore`/`InstallSnapshot`); `driver.Snapshotter` owns snapshot bytes, transfer and retention.
 - **Tradeoff:** driver never sees snapshot data; `Snapshotter` must handle chunking, retries and atomic restore.
 
+### ✅ Single-server membership changes & learners
+
+- **Problem:** adding or removing nodes without joint consensus or availability disruption while a new node catches up (§4.1, §4.2.1).
+- **Decision:** `AddMember` adds the node as a non-voting `Learner`; once caught up (`matchIndex >= commitIndex`), the leader automatically promotes it to `Voter`. `EntryConfig` activates on append with at most one uncommitted config change at a time; leader self-removal is rejected (transfer first).
+- **Tradeoff:** one config change at a time; uncommitted config entries roll back on log truncation.
+
 ## Driver
 
 ### ✅ Batched event loop & separate applier
@@ -92,11 +98,11 @@ Format: **Problem → Decision → Tradeoff**. Status: ✅ done
 ### ✅ Journal over key-value `Storage`
 
 - **Problem:** durable log over a minimal `Put`/`Get`/`Delete`/`List` interface.
-- **Decision:** one immutable segment per write; `meta` marks the first live segment; compaction advances `meta` and deletes obsolete segments.
+- **Decision:** one immutable `seg_` segment per write carrying full hard state (`Term`, `VotedFor`, `Snapshot*`, `Config`, `Entries`); compaction writes a base segment and deletes obsolete earlier segments.
 - **Tradeoff:** restart replays live segments in order.
 
-### ✅ Deterministic simulation (`internal/harness`)
+### ✅ Deterministic simulation (`core/test/harness`)
 
-- **Problem:** verify Raft safety under faults.
-- **Decision:** deterministic cluster with drop, duplicate, reorder, delay, crash and restart; checks Figure 3 invariants, fuzzed by seed.
+- **Problem:** verify Raft safety under faults and dynamic membership.
+- **Decision:** deterministic cluster with drop, duplicate, reorder, delay, crash, restart, and live `AddMember`/`RemoveMember`; checks Figure 3 invariants, fuzzed by seed.
 - **Tradeoff:** log-matching checks are O(nodes²) per tick; keep simulated clusters small.

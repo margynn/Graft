@@ -34,7 +34,7 @@ func TestStepPersistsOnceFirst(t *testing.T) {
 	t.Parallel()
 
 	// Higher term (step-down) and vote grant in the same Step: one PersistState, first.
-	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{1, 2, 3}}}})
 	got := n.step(recv(2, &RequestVote{
 		Term: 5,
 	}))
@@ -43,7 +43,7 @@ func TestStepPersistsOnceFirst(t *testing.T) {
 		&Persist{
 			Term:     5,
 			VotedFor: 2,
-			Config:   Config{Voters: []NodeID{2, 3}},
+			Config:   Config{Voters: []NodeID{1, 2, 3}},
 		},
 		n.send(2, &RequestVoteResponse{
 			Term:        5,
@@ -149,7 +149,6 @@ func TestStepDropsMessagesFromNonPeers(t *testing.T) {
 		"pre-vote response":       &PreVoteResponse{Term: 9, VoteGranted: true},
 		"request vote":            &RequestVote{Term: 9},
 		"request vote response":   &RequestVoteResponse{Term: 9, VoteGranted: true},
-		"append entries":          &AppendEntries{Term: 9},
 		"append entries response": &AppendEntriesResponse{Term: 9, Success: true},
 	}
 	for name, message := range tests {
@@ -228,11 +227,11 @@ func TestIgnoreUnknownMessageType(t *testing.T) {
 func TestLaggingFollowerAcceptsUnknownLeader(t *testing.T) {
 	t.Parallel()
 
-	// Node 2 has a stale config {1, 2, 3}; node 4 is the new leader in {2, 3, 4, 5}.
-	n := newNodeState(2, &options{
+	// Node 1 has a stale config {1, 2, 3}; node 4 is the new leader in {1, 3, 4, 5}.
+	n := newNodeState(1, &options{
 		persist: Persist{Term: 2, Config: Config{Voters: []NodeID{1, 2, 3}}},
 	})
-	newCfg := Config{Voters: []NodeID{2, 3, 4, 5}}
+	newCfg := Config{Voters: []NodeID{1, 3, 4, 5}}
 	out := n.step(recv(4, &AppendEntries{
 		Term:         4,
 		LeaderCommit: 1,

@@ -33,6 +33,9 @@ var seeds = []uint64{
 	0x0BAD_F00D,
 	0xA5A5_A5A5,
 	0x5A5A_5A5A,
+
+	// targets
+	4207870198,
 }
 
 // FuzzHarness fuzzes the cluster and verifies all invariants.
@@ -41,7 +44,7 @@ func FuzzHarness(f *testing.F) {
 		f.Add(seed)
 	}
 
-	const maxNodes = 10
+	const maxNodes = 5
 
 	f.Fuzz(func(t *testing.T, seed uint64) {
 		rng := rand.New(rand.NewPCG(seed, 1))

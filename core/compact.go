@@ -83,6 +83,9 @@ func (n *nodeState) onRestored(m *Restored) []Output {
 	}
 	if m.Index > n.volatile.commitIndex { // else: caught up by AppendEntries meanwhile
 		n.persistent.log.install(m.Index, snap.LastIncludedTerm)
+		// EntryConfig entries up to snapshotIndex were compacted: adopt the snapshot's Config.
+		n.members = newMembership(snap.Config)
+		n.persistent.config = snap.Config
 		n.volatile.commitIndex = m.Index
 	}
 	if n.lead == None {

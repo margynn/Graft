@@ -136,6 +136,7 @@ func (c *C) persist(m *member, p *core.Persist, isLeader bool) error {
 	}
 	m.disk.state.Term = p.Term
 	m.disk.state.VotedFor = p.VotedFor
+	m.disk.state.Config = p.Config
 	if p.SnapshotIndex > m.disk.state.SnapshotIndex {
 		return c.persistSnapshot(m, p)
 	}

@@ -146,10 +146,10 @@ func (l *raftLog) entriesFrom(index Index, maxBytes uint64) []Entry {
 		}
 		// Ensures at least 1 entry is send (progress the cluster)
 		if i > 0 && size > maxBytes {
-			return ents[:i]
+			return slices.Clone(ents[:i])
 		}
 	}
-	return ents
+	return slices.Clone(ents)
 }
 
 // appendEntries preserves matching entries and replaces the first conflicting

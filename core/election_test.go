@@ -87,7 +87,9 @@ func TestRequestVote(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
+			n := newNodeState(1, &options{
+				persist: Persist{Config: Config{Voters: []NodeID{1, 2, 3}}},
+			})
 			tt.setup(n)
 			out := n.step(recv(2, &tt.req))
 
@@ -104,7 +106,7 @@ func TestRequestVote(t *testing.T) {
 func TestPreVoteRejectedWithLiveLeader(t *testing.T) {
 	t.Parallel()
 
-	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{1, 2, 3}}}})
 	n.step(recv(2, &AppendEntries{
 		Term: 1,
 	}))
