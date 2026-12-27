@@ -31,10 +31,10 @@ func (n *nodeState) step(in Input) []Output {
 		out = n.onRestored(in)
 
 	case *AddMember:
-		// todo
+		out = n.onAddMember(in)
 
 	case *RemoveMember:
-		// todo
+		out = n.onRemoveMember(in)
 	}
 
 	n.advanceCommit() // single point: matchIndex or leader log may have changed
