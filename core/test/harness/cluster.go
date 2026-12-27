@@ -70,12 +70,20 @@ func New(n int, opts ...Option) (*C, error) {
 		installs:  0,
 	}
 	for _, id := range c.ids {
+		state := core.Persist{
+			Term:          0,
+			VotedFor:      core.None,
+			SnapshotIndex: 0,
+			SnapshotTerm:  0,
+			Entries:       nil,
+			Config:        core.Config{Voters: c.ids},
+		}
 		node, err := core.NewNode(
 			id,
-			peers(c.ids, id),
 			core.WithSeed(o.seed),
 			core.WithMaxBytePerMsg(64),
 			core.WithSnapshotThreshold(256),
+			core.WithState(state),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("node %d: %w", id, err)
@@ -85,15 +93,7 @@ func New(n int, opts ...Option) (*C, error) {
 			commit:       0,
 			snapshotting: false,
 			restoring:    nil,
-			disk: disk{
-				state: core.Persist{
-					Term:          0,
-					VotedFor:      core.None,
-					SnapshotIndex: 0,
-					SnapshotTerm:  0,
-					Entries:       nil,
-				},
-			},
+			disk:         disk{state: state},
 		}
 	}
 	return c, nil
@@ -105,16 +105,6 @@ func makeIDs(n int) []core.NodeID {
 		ids[i] = core.NodeID(i + 1)
 	}
 	return ids
-}
-
-func peers(ids []core.NodeID, id core.NodeID) []core.NodeID {
-	peers := make([]core.NodeID, 0, len(ids)-1)
-	for _, peer := range ids {
-		if peer != id {
-			peers = append(peers, peer)
-		}
-	}
-	return peers
 }
 
 // live returns the running node id, or ErrCrashed.

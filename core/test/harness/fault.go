@@ -52,7 +52,6 @@ func (c *C) restart(id core.NodeID) error {
 	s.Entries = s.Entries[s.SnapshotIndex:] // a real disk lost the compacted prefix
 	node, err := core.NewNode(
 		id,
-		peers(c.ids, id),
 		core.WithSeed(c.rng.Uint64()), // new timeouts on each boot, still deterministic
 		core.WithState(s),
 	)
