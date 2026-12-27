@@ -15,20 +15,20 @@ func checkSend(id core.NodeID, s *core.Send) error {
 	return nil
 }
 
-// checkProposal checks the outputs of a Propose: exactly one ProposalResult, anywhere
+// checkProposal checks the outputs of a Propose: exactly one Result, anywhere
 // (checkOrder already rejects more than one), and returns it.
-func checkProposal(out []core.Output) (*core.ProposalResult, error) {
+func checkProposal(out []core.Output) (*core.Result, error) {
 	for _, o := range out {
-		if r, ok := o.(*core.ProposalResult); ok {
+		if r, ok := o.(*core.Result); ok {
 			return r, nil
 		}
 	}
-	return nil, errors.New("no ProposalResult for a Propose")
+	return nil, errors.New("no Result for a Propose")
 }
 
 // checkOrder checks the I/O contract within one Step (io.go): no Send before a Persist*
 // (persist before send, Figure 2), Commit last (applied only once persisted), and at
-// most one ProposalResult (one per Propose, see checkProposal).
+// most one Result (one per Propose, see checkProposal).
 func checkOrder(out []core.Output) error {
 	sent, proposals := false, 0
 	for i, o := range out {
@@ -47,10 +47,10 @@ func checkOrder(out []core.Output) error {
 				return fmt.Errorf("output %d: Commit not last of %d", i, len(out))
 			}
 
-		case *core.ProposalResult:
+		case *core.Result:
 			proposals++
 			if proposals > 1 {
-				return fmt.Errorf("output %d: several ProposalResult", i)
+				return fmt.Errorf("output %d: several Result", i)
 			}
 
 		default:

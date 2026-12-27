@@ -22,7 +22,7 @@ type command struct {
 }
 
 func (c *command) encode() []byte {
-	data, _ := json.Marshal(c)
+	data, _ := json.MarshalIndent(c, "\t", "\t")
 	return data
 }
 
@@ -108,7 +108,7 @@ func (s *stateMachine) persist(index core.Index) error {
 		}
 	}
 	s.Index = index
-	b, err := json.Marshal(s)
+	b, err := json.MarshalIndent(s, "\t", "\t")
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
@@ -143,7 +143,7 @@ func (s *stateMachine) Snapshot(_ context.Context) (core.Index, error) {
 	if err := os.MkdirAll(s.snapDir, 0o755); err != nil {
 		return 0, fmt.Errorf("mkdir %s: %w", s.snapDir, err)
 	}
-	b, err := json.Marshal(s)
+	b, err := json.MarshalIndent(s, "\t", "\t")
 	if err != nil {
 		return 0, fmt.Errorf("marshal snapshot: %w", err)
 	}

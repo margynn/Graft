@@ -21,6 +21,7 @@ type options struct {
 	snapshotter       Snapshotter
 	snapshotThreshold uint64 // log bytes that trigger a Snapshot; used only with a snapshotter
 	logger            *slog.Logger
+	bootstrap         bool
 }
 
 func defaults() options {
@@ -30,6 +31,7 @@ func defaults() options {
 		snapshotter:       nil,
 		snapshotThreshold: 64 << 20, // 64 MiB
 		logger:            slog.New(slog.DiscardHandler),
+		bootstrap:         false,
 	}
 }
 
@@ -60,4 +62,10 @@ func WithSnapshotter(s Snapshotter) Option {
 // without WithSnapshotter.
 func WithSnapshotThreshold(bytes uint64) Option {
 	return func(o *options) { o.snapshotThreshold = bytes }
+}
+
+// WithBootstrap starts a single node cluster {1} with the leader electing himself.
+// Required when creating the first node of a new cluster.
+func WithBootstrap() Option {
+	return func(o *options) { o.bootstrap = true }
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -18,8 +17,10 @@ import (
 type D struct {
 	reqc     chan<- core.Input
 	proposec chan<- proposal
+	gate     *appliedGate
 	status   *atomic.Pointer[core.Status] // published by the loop
 	log      *slog.Logger
+	cmdID    atomic.Uint64
 
 	// ctx is cancelled on Stop or on a fatal error (its cause).
 	ctx    context.Context
@@ -27,17 +28,44 @@ type D struct {
 	wg     sync.WaitGroup
 }
 
-// proposal is an Execute call: the command and where to answer. Never mutated.
+// proposal is a Propose call: the command and where to answer. Never mutated.
 type proposal struct {
-	data     []byte
-	accepted chan *core.ProposalResult // answered by the loop
-	result   chan []byte               // answered by the applier; closed if lost
+	id       uint64
+	input    core.Input
+	accepted chan *core.Result // answered by the loop
+	result   chan []byte       // answered by the applier; closed if lost
+}
+
+// Proposal is an accepted command returned by Propose. Call Wait at most once to
+// observe its outcome.
+type Proposal struct {
+	d      *D
+	index  core.Index
+	result <-chan []byte
+}
+
+// Index is the log index assigned to the proposal.
+func (p *Proposal) Index() core.Index { return p.index }
+
+// Wait blocks until the proposal is applied to the state machine or lost.
+// Calling Wait more than once blocks forever.
+func (p *Proposal) Wait(ctx context.Context) ([]byte, error) {
+	select { // applied or lost
+	case data, ok := <-p.result:
+		if !ok {
+			return nil, ErrProposalLost
+		}
+		return data, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("driver: wait: %w", ctx.Err())
+	case <-p.d.ctx.Done():
+		return nil, p.d.stopErr()
+	}
 }
 
 // New restores the node from storage and starts it. Call Stop to release resources.
 func New(
 	id core.NodeID,
-	peers []core.NodeID,
 	storage Storage,
 	transport Transport,
 	machine StateMachine,
@@ -54,6 +82,9 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("storage load: %w", err)
 	}
+	if journal.next == 0 && o.bootstrap {
+		state.Config = core.Config{Voters: []core.NodeID{id}, Learners: nil}
+	}
 	index, err := machine.LastApplied(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("machine last applied: %w", err)
@@ -68,18 +99,14 @@ func New(
 		index = state.SnapshotIndex
 	}
 
-	// safety: remove id from peers
-	if i := slices.Index(peers, id); i >= 0 {
-		peers = slices.Delete(slices.Clone(peers), i, i+1)
-	}
 	nodeOpts := []core.Option{
-		core.WithState(state),
+		core.WithState(&state),
 		core.WithAppliedIndex(index),
 	}
 	if o.snapshotter != nil { // without one, the core never asks for a Snapshot
 		nodeOpts = append(nodeOpts, core.WithSnapshotThreshold(o.snapshotThreshold))
 	}
-	node, err := core.NewNode(id, peers, nodeOpts...)
+	node, err := core.NewNode(id, nodeOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("node: %w", err)
 	}
@@ -98,14 +125,22 @@ func New(
 	initial := node.Status()
 	status.Store(&initial)
 
+	gate := &appliedGate{
+		mu:      sync.Mutex{},
+		applied: index,
+		ch:      make(chan struct{}),
+	}
+
 	d := &D{
 		reqc:     reqc,
 		proposec: proposec,
 		status:   status,
+		gate:     gate,
 		log:      o.logger.With(slog.Uint64("node", uint64(id))),
 		ctx:      ctx,
 		cancel:   cancel,
 		wg:       sync.WaitGroup{},
+		cmdID:    atomic.Uint64{},
 	}
 
 	l := &loop{
@@ -118,7 +153,6 @@ func New(
 		applyc:   applyc,
 		requests: requests,
 		replies:  replies,
-		nextID:   0,
 		inflight: make(map[uint64]proposal),
 		pending:  make(map[core.Index]waiter),
 		sender: sender{
@@ -134,6 +168,7 @@ func New(
 		snapshotter: o.snapshotter,
 		applyc:      applyc,
 		applied:     index,
+		gate:        gate,
 		requests:    requests,
 		replies:     replies,
 		log:         d.log,
@@ -217,51 +252,87 @@ func (d *D) submit(ctx context.Context, op string, in core.Input) error {
 	}
 }
 
+// WaitApplied blocks until the state machine has applied at least index.
+func (d *D) WaitApplied(ctx context.Context, index core.Index) error {
+	for {
+		d.gate.mu.Lock()
+		if d.gate.applied >= index {
+			d.gate.mu.Unlock()
+			return nil
+		}
+		ch := d.gate.ch
+		d.gate.mu.Unlock()
+
+		select {
+		case <-ch:
+			continue
+		case <-ctx.Done():
+			return fmt.Errorf("driver: wait applied: %w", ctx.Err())
+		case <-d.ctx.Done():
+			return d.stopErr()
+		}
+	}
+}
+
 // Execute replicates command, applies it to the state machine and returns its result.
 // Business failures are part of the result. Errors:
 //   - *NotLeaderError, ErrProposalLost: never applied, safe to retry.
 //   - any other error (ctx, stop, fatal): outcome unknown, command may be applied.
 func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
-	p := proposal{
-		data:     command,
-		accepted: make(chan *core.ProposalResult, 1),
-		result:   make(chan []byte, 1),
+	p, err := d.Propose(ctx, command)
+	if err != nil {
+		return nil, err
 	}
-
-	select { // submit
-	case d.proposec <- p:
-	case <-ctx.Done():
-		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
-	case <-d.ctx.Done():
-		return nil, d.stopErr()
-	}
-
-	select { // accepted or redirected
-	case res := <-p.accepted:
-		if !res.Accepted {
-			return nil, &NotLeaderError{Leader: res.Leader}
-		}
-	case <-ctx.Done():
-		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
-	case <-d.ctx.Done():
-		return nil, d.stopErr()
-	}
-
-	select { // applied or lost
-	case data, ok := <-p.result:
-		if !ok {
-			return nil, ErrProposalLost
-		}
-		return data, nil
-	case <-ctx.Done():
-		return nil, fmt.Errorf("driver: execute: %w", ctx.Err())
-	case <-d.ctx.Done():
-		return nil, d.stopErr()
-	}
+	return p.Wait(ctx)
 }
 
 // Transfer asks the node, if leader, to hand leadership to to. It returns once the
 // request is queued, not when the transfer completes: watch Status for the outcome.
 func (d *D) Transfer(ctx context.Context, to core.NodeID) error {
 	return d.submit(ctx, "transfer", &core.TransferLeadership{To: to})
+}
+
+// Propose submits command to the leader and returns once it is appended to the log.
+// Call Wait on the returned Proposal to wait for it to be applied.
+func (d *D) Propose(ctx context.Context, command []byte) (*Proposal, error) {
+	id := d.cmdID.Add(1)
+	return d.propose(ctx, id, "propose", &core.Propose{ID: id, Data: command})
+}
+
+func (d *D) AddMember(ctx context.Context, node core.NodeID) (*Proposal, error) {
+	id := d.cmdID.Add(1)
+	return d.propose(ctx, id, "add member", &core.AddMember{ID: id, Node: node})
+}
+
+func (d *D) RemoveMember(ctx context.Context, node core.NodeID) (*Proposal, error) {
+	id := d.cmdID.Add(1)
+	return d.propose(ctx, id, "remove member", &core.RemoveMember{ID: id, Node: node})
+}
+
+func (d *D) propose(ctx context.Context, id uint64, op string, in core.Input) (*Proposal, error) {
+	p := proposal{
+		id:       id,
+		input:    in,
+		accepted: make(chan *core.Result, 1),
+		result:   make(chan []byte, 1),
+	}
+	select {
+	case d.proposec <- p:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("driver: %s: %w", op, ctx.Err())
+	case <-d.ctx.Done():
+		return nil, d.stopErr()
+	}
+
+	select {
+	case res := <-p.accepted:
+		if !res.Accepted() {
+			return nil, &NotLeaderError{Leader: res.Leader}
+		}
+		return &Proposal{d: d, index: res.Index, result: p.result}, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("driver: %s: %w", op, ctx.Err())
+	case <-d.ctx.Done():
+		return nil, d.stopErr()
+	}
 }

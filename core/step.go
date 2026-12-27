@@ -29,6 +29,12 @@ func (n *nodeState) step(in Input) []Output {
 
 	case *Restored:
 		out = n.onRestored(in)
+
+	case *AddMember:
+		out = n.onAddMember(in)
+
+	case *RemoveMember:
+		out = n.onRemoveMember(in)
 	}
 
 	n.advanceCommit() // single point: matchIndex or leader log may have changed
@@ -40,26 +46,42 @@ func (n *nodeState) step(in Input) []Output {
 	postSnapshot := n.persistent.log.snapshotIndex
 	entries := n.persistent.log.takeWritten()
 
+	// Apply committed config entries before Persist so the new Config is persisted first.
+	var committed []Entry
+	var configChanged bool
+	if postCommitted > preCommitted {
+		lo := max(preCommitted, n.persistent.log.snapshotIndex) // installed: applied by Restore
+		committed = n.persistent.log.between(lo, postCommitted)
+		for _, e := range committed {
+			if c, ok := e.Content.(EntryConfig); ok {
+				n.persistent.config = c.Config
+				configChanged = true
+			}
+		}
+	}
+
 	// Persist emitted first. MUST be stable on storage before responding to RPCs (Figure 2).
 	// Driver may rely on the order.
 	if postTerm != preTerm ||
 		postVotedFor != preVotedFor ||
 		entries != nil ||
-		postSnapshot != preSnapshot {
+		postSnapshot != preSnapshot ||
+		configChanged {
 		out = slices.Insert(out, 0, Output(&Persist{
 			Term:          n.persistent.currentTerm,
 			VotedFor:      n.persistent.votedFor,
 			SnapshotIndex: n.persistent.log.snapshotIndex,
 			SnapshotTerm:  n.persistent.log.snapshotTerm,
+			Config:        n.persistent.config,
 			Entries:       entries,
 		}))
 	}
+
 	// Last: the caller applies after persisting this Step (see Commit).
 	if postCommitted > preCommitted {
-		lo := max(preCommitted, n.persistent.log.snapshotIndex) // installed: applied by Restore
 		out = append(out, &Commit{
 			Index:   postCommitted,
-			Entries: n.persistent.log.between(lo, postCommitted),
+			Entries: committed,
 		})
 		// After Commit: a Snapshot covers what the caller applied, Commit included.
 		out = append(out, n.maybeSnapshot()...)
@@ -88,7 +110,7 @@ func (n *nodeState) onTick() []Output {
 		return n.heartbeat()
 
 	case *follower, *preCandidate, *candidate:
-		if n.elapsed >= n.electionTimeout {
+		if n.elapsed >= n.electionTimeout && n.members.voters.contains(n.id) {
 			return n.preCampaign()
 		}
 	}
@@ -107,7 +129,9 @@ func (n *nodeState) onReceive(env Envelope) []Output {
 		return nil
 	}
 	// Only configured peers may affect elections, replication, or the current term.
-	if !n.peers.contains(env.From) {
+	if !n.members.contains(env.From) &&
+		env.Message.Type() != MsgAppendEntries &&
+		env.Message.Type() != MsgInstallSnapshot {
 		return nil
 	}
 	// Higher term: step down. The leader, if any, is recorded by onAppendEntries.

@@ -5,13 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/margynn/graft/core"
 	"github.com/margynn/graft/driver"
@@ -23,10 +22,9 @@ var errNodeDown = errors.New("node down")
 // Kill/Restart; only its driver changes.
 type cluster struct {
 	dir       string
-	peers     []core.NodeID // sorted
+	peers     []core.NodeID
+	nextID    core.NodeID
 	transport *transport
-	servers   []*http.Server
-	served    sync.WaitGroup
 
 	mu      sync.Mutex
 	drivers map[core.NodeID]*driver.D // nil while down
@@ -41,35 +39,37 @@ func (c *cluster) fsmPath(id core.NodeID) string {
 	return filepath.Join(c.dir, strconv.FormatUint(uint64(id), 10), "fsm.json")
 }
 
-// newCluster starts peers, with every node file under dir.
-func newCluster(dir string, peers []core.NodeID) (*cluster, error) {
-	t, err := newTransport(peers)
+func discoverPeers(dir string) []core.NodeID {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil
+	}
+	var ids []core.NodeID
+	for _, e := range entries {
+		if id, err := strconv.ParseUint(e.Name(), 10, 64); e.IsDir() && err == nil {
+			ids = append(ids, core.NodeID(id))
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func newCluster(dir string) (*cluster, error) {
+	peers := discoverPeers(dir)
+	bootstrap := len(peers) == 0
+	if bootstrap {
+		peers = []core.NodeID{1}
 	}
 	c := &cluster{
 		dir:       dir,
-		peers:     slices.Sorted(slices.Values(peers)),
-		transport: t,
-		servers:   nil,
-		served:    sync.WaitGroup{},
+		peers:     peers,
+		nextID:    slices.Max(peers) + 1,
+		transport: newTransport(),
 		mu:        sync.Mutex{},
 		drivers:   map[core.NodeID]*driver.D{},
 	}
 	for _, id := range c.peers {
-		srv, ln, err := t.server(id, func() *driver.D { return c.driver(id) })
-		if err != nil {
-			return nil, errors.Join(err, c.Close())
-		}
-		c.servers = append(c.servers, srv)
-		c.served.Go(func() {
-			if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-				slog.Error("serve", slog.Any("node", id), slog.Any("err", err))
-			}
-		})
-	}
-	for _, id := range c.peers {
-		if err := c.Restart(id); err != nil {
+		if err := c.Restart(id, bootstrap); err != nil {
 			return nil, errors.Join(err, c.Close())
 		}
 	}
@@ -84,10 +84,7 @@ func (c *cluster) Close() error {
 			errs = append(errs, err)
 		}
 	}
-	for _, srv := range c.servers {
-		errs = append(errs, srv.Close())
-	}
-	c.served.Wait()
+	errs = append(errs, c.transport.Close())
 	return errors.Join(errs...)
 }
 
@@ -104,11 +101,15 @@ func (c *cluster) Kill(id core.NodeID) error {
 }
 
 // Restart starts node id from its files. No-op if it is up.
-func (c *cluster) Restart(id core.NodeID) error {
+func (c *cluster) Restart(id core.NodeID, bootstrap bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	if c.drivers[id] != nil {
 		return nil
+	}
+	if err := c.transport.listen(id, func() *driver.D { return c.driver(id) }); err != nil {
+		return err
 	}
 	store, err := newStore(c.logDir(id))
 	if err != nil {
@@ -118,15 +119,20 @@ func (c *cluster) Restart(id core.NodeID) error {
 	if err != nil {
 		return err
 	}
+	opts := []driver.Option{
+		driver.WithLogger(slog.Default()),
+		driver.WithSnapshotThreshold(4096),
+		driver.WithSnapshotter(machine),
+	}
+	if bootstrap {
+		opts = append(opts, driver.WithBootstrap())
+	}
 	d, err := driver.New(
 		id,
-		c.peers,
 		store,
 		c.transport,
 		machine,
-		driver.WithLogger(slog.Default()),
-		driver.WithSnapshotThreshold(1024),
-		driver.WithSnapshotter(machine),
+		opts...,
 	)
 	if err != nil {
 		return fmt.Errorf("restart %d: %w", id, err)
@@ -157,34 +163,41 @@ func (c *cluster) Leader() core.NodeID {
 	return leader
 }
 
-// Execute runs cmd on the leader, following NotLeaderError hints, until ctx is done. It
-// retries only what is safe to retry (NotLeaderError, ErrProposalLost, node down).
-func (c *cluster) Execute(ctx context.Context, cmd []byte) ([]byte, error) {
-	target := c.Leader()
-	for i := 0; ; i++ {
-		if target == core.None {
-			target = c.peers[i%len(c.peers)] // leader unknown: try the next node
+// onLeader retries fn on the current leader while errors are retryable
+// (NotLeaderError, ErrProposalLost, node down) until ctx is done.
+func (c *cluster) onLeader(ctx context.Context, fn func(*driver.D) error) error {
+	for {
+		d := c.driver(c.Leader())
+		var err error
+		if d == nil {
+			err = errNodeDown
+		} else {
+			err = fn(d)
 		}
-		out, err := c.ExecuteOn(ctx, target, cmd)
+		if err == nil {
+			return nil
+		}
 		var nl *driver.NotLeaderError
-		switch {
-		case err == nil:
-			return out, nil
-		case errors.As(err, &nl) && nl.Leader != core.None && nl.Leader != target:
-			target = nl.Leader // redirect now
-			continue
-		case errors.As(err, &nl), errors.Is(err, driver.ErrProposalLost),
-			errors.Is(err, errNodeDown):
-			target = c.Leader()
-		default:
-			return nil, err // outcome unknown: do not retry
+		if !errors.As(err, &nl) &&
+			!errors.Is(err, driver.ErrProposalLost) &&
+			!errors.Is(err, errNodeDown) {
+			return err
 		}
-		select { // election running: back off
-		case <-time.After(50 * time.Millisecond):
-		case <-ctx.Done():
-			return nil, fmt.Errorf("execute: %w", ctx.Err())
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 	}
+}
+
+// Execute runs cmd on the leader, retrying on NotLeaderError, ErrProposalLost, or node down.
+func (c *cluster) Execute(ctx context.Context, cmd []byte) ([]byte, error) {
+	var out []byte
+	err := c.onLeader(ctx, func(d *driver.D) error {
+		var err error
+		out, err = d.Execute(ctx, cmd)
+		return err
+	})
+	return out, err
 }
 
 // ExecuteOn runs cmd on node id, without redirection.
@@ -202,19 +215,54 @@ func (c *cluster) Transfer(ctx context.Context, to core.NodeID) error {
 		if c.Leader() == to {
 			return nil
 		}
-		if from := c.Leader(); from != core.None {
-			if d := c.driver(from); d != nil {
-				if err := d.Transfer(ctx, to); err != nil {
-					return err
-				}
+		if d := c.driver(c.Leader()); d != nil {
+			if err := d.Transfer(ctx, to); err != nil {
+				return err
 			}
 		}
-		select { // transfer or election running: back off, then re-check
-		case <-time.After(50 * time.Millisecond):
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return fmt.Errorf("transfer to %d: %w", to, ctx.Err())
 		}
 	}
+}
+
+// Add starts a new node and adds it to the cluster via the leader.
+func (c *cluster) Add(ctx context.Context) (core.NodeID, error) {
+	id := c.nextID
+	c.nextID++
+	c.peers = append(c.peers, id)
+	if err := c.Restart(id, false); err != nil {
+		return core.None, err
+	}
+	err := c.onLeader(ctx, func(d *driver.D) error {
+		p, err := d.AddMember(ctx, id)
+		if err != nil {
+			return err
+		}
+		_, err = p.Wait(ctx)
+		return err
+	})
+	return id, err
+}
+
+// Remove removes node id from the cluster via the leader, stops it, and deletes its data.
+func (c *cluster) Remove(ctx context.Context, id core.NodeID) error {
+	err := c.onLeader(ctx, func(d *driver.D) error {
+		p, err := d.RemoveMember(ctx, id)
+		if err != nil {
+			return err
+		}
+		_, err = p.Wait(ctx)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if err := c.Kill(id); err != nil && !errors.Is(err, errNodeDown) {
+		return err
+	}
+	c.peers = slices.DeleteFunc(c.peers, func(p core.NodeID) bool { return p == id })
+	return os.RemoveAll(filepath.Join(c.dir, strconv.FormatUint(uint64(id), 10)))
 }
 
 // Data reads node id's state machine from disk (works while it is down).

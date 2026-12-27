@@ -16,14 +16,14 @@ func recv(from NodeID, m Message) *Receive {
 }
 
 func leaderAt(term Term) *nodeState {
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	n.persistent.currentTerm = term - 1
 	n.becomeCandidate()
 	n.becomeLeader()
 	// Settle the no-op as a real Step would, then as if peers replicated it.
 	n.persistent.log.takeWritten()
 	l := n.role.(*leader)
-	for _, p := range n.peers.all() {
+	for p := range n.members.all() {
 		l.acknowledge(p, n.persistent.log.lastIndex())
 	}
 	n.advanceCommit()
@@ -34,7 +34,7 @@ func TestStepPersistsOnceFirst(t *testing.T) {
 	t.Parallel()
 
 	// Higher term (step-down) and vote grant in the same Step: one PersistState, first.
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	got := n.step(recv(2, &RequestVote{
 		Term: 5,
 	}))
@@ -43,6 +43,7 @@ func TestStepPersistsOnceFirst(t *testing.T) {
 		&Persist{
 			Term:     5,
 			VotedFor: 2,
+			Config:   Config{Voters: []NodeID{2, 3}},
 		},
 		n.send(2, &RequestVoteResponse{
 			Term:        5,
@@ -99,7 +100,7 @@ func TestStepHeartbeatRecordsLeader(t *testing.T) {
 	t.Parallel()
 
 	// Candidate hears a leader of the same term: follows it, keeps its vote.
-	n := newNodeState(1, []NodeID{2, 3}, &options{})
+	n := newNodeState(1, &options{persist: Persist{Config: Config{Voters: []NodeID{2, 3}}}})
 	n.becomeCandidate()
 	n.step(recv(2, &AppendEntries{
 		Term: 1,
@@ -221,5 +222,35 @@ func TestIgnoreUnknownMessageType(t *testing.T) {
 		if out := n.onReceive(c); out != nil {
 			t.Fatalf("expected empty response: %v", c)
 		}
+	}
+}
+
+func TestLaggingFollowerAcceptsUnknownLeader(t *testing.T) {
+	t.Parallel()
+
+	// Node 2 has a stale config {1, 2, 3}; node 4 is the new leader in {2, 3, 4, 5}.
+	n := newNodeState(2, &options{
+		persist: Persist{Term: 2, Config: Config{Voters: []NodeID{1, 2, 3}}},
+	})
+	newCfg := Config{Voters: []NodeID{2, 3, 4, 5}}
+	out := n.step(recv(4, &AppendEntries{
+		Term:         4,
+		LeaderCommit: 1,
+		Entries:      []Entry{{Index: 1, Term: 4, Content: EntryConfig{Config: newCfg}}},
+	}))
+
+	if n.lead != 4 || n.persistent.currentTerm != 4 {
+		t.Fatalf("lead=%d term=%d, want 4, 4", n.lead, n.persistent.currentTerm)
+	}
+	if !n.members.voters.contains(4) || !n.members.voters.contains(5) {
+		t.Fatalf("members not updated: %+v", n.members.toConfig())
+	}
+	if len(out) == 0 {
+		t.Fatal("expected outputs for accepted AppendEntries")
+	}
+
+	// Non-replication messages (e.g. RequestVote) from unknown peers are still ignored.
+	if got := n.step(recv(99, &RequestVote{Term: 10})); got != nil {
+		t.Fatalf("unknown peer RequestVote = %+v, want nil", got)
 	}
 }

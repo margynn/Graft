@@ -9,7 +9,7 @@ import (
 )
 
 // EncodeSegment encodes p for Storage.Put.
-func EncodeSegment(p core.Persist) []byte {
+func EncodeSegment(p *core.Persist) []byte {
 	// Wire format:
 	//
 	//   segment = term:uvarint
@@ -17,6 +17,7 @@ func EncodeSegment(p core.Persist) []byte {
 	//           | snapshotIndex:uvarint
 	//           | snapshotTerm:uvarint
 	//           | entries (see appendEntries)
+	//           | config (see appendConfig)
 	//           | crc32c:u32le
 	//
 	// CRC32C covers all preceding bytes.
@@ -26,6 +27,7 @@ func EncodeSegment(p core.Persist) []byte {
 	b = binary.AppendUvarint(b, uint64(p.SnapshotIndex))
 	b = binary.AppendUvarint(b, uint64(p.SnapshotTerm))
 	b = appendEntries(b, p.Entries)
+	b = appendConfig(b, p.Config)
 	return appendIntegrityChecksum(b)
 }
 
@@ -42,6 +44,7 @@ func DecodeSegment(b []byte) (_ core.Persist, err error) {
 	snapshotIndex := uvarint(&b)
 	snapshotTerm := uvarint(&b)
 	entries := decodeEntries(&b)
+	config := decodeConfig(&b)
 	if len(b) != 0 {
 		return core.Persist{}, errors.New("trailing bytes")
 	}
@@ -50,6 +53,7 @@ func DecodeSegment(b []byte) (_ core.Persist, err error) {
 		VotedFor:      core.NodeID(votedFor),
 		SnapshotIndex: core.Index(snapshotIndex),
 		SnapshotTerm:  core.Term(snapshotTerm),
+		Config:        config,
 		Entries:       entries,
 	}, nil
 }

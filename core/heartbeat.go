@@ -7,8 +7,11 @@ func (n *nodeState) heartbeat() []Output {
 	if !ok {
 		return nil // no longer leader
 	}
-	out := make([]Output, 0, n.peers.len())
-	for _, p := range n.peers.all() {
+	out := make([]Output, 0, n.members.len())
+	for p := range n.members.all() {
+		if p == n.id {
+			continue
+		}
 		out = append(out, n.sendAppendEntries(p, l.nextIndex[p]))
 	}
 	return out
@@ -25,6 +28,7 @@ func (n *nodeState) sendAppendEntries(to NodeID, next Index) Output {
 			LeaderID:          n.id,
 			LastIncludedIndex: n.persistent.log.snapshotIndex,
 			LastIncludedTerm:  n.persistent.log.snapshotTerm,
+			Config:            n.persistent.config,
 		})
 	}
 	prev := next - 1
@@ -92,4 +96,23 @@ func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesRespons
 		out = append(out, n.sendAppendEntries(from, l.nextIndex[from]))
 	}
 	return out
+}
+
+func (n *nodeState) maybePromoteLearner(l *leader, from NodeID) {
+	if !n.members.learners.contains(from) ||
+		l.transferee != None ||
+		l.matchIndex[from] < n.volatile.commitIndex ||
+		n.hasPendingConfig() {
+		return
+	}
+	next := newMembership(n.members.toConfig())
+	if !next.promoteLearner(from) {
+		return
+	}
+	n.persistent.log.appendEntries([]Entry{{
+		Content: EntryConfig{Config: next.toConfig()},
+		Term:    n.persistent.currentTerm,
+		Index:   n.persistent.log.lastIndex() + 1,
+	}})
+	n.members = next
 }
