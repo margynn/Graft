@@ -72,6 +72,7 @@ func (l *loop) run(ctx context.Context) error {
 			case input := <-l.reqc:
 				batch = append(batch, input)
 			case p := <-l.proposec:
+				l.inflight[p.id] = p
 				batch = append(batch, p.input)
 			default:
 				break drain
@@ -210,7 +211,7 @@ func (l *loop) onProposalResult(p *core.Result) {
 	}
 	delete(l.inflight, p.ID)
 	prop.accepted <- p
-	if !p.Accepted() {
+	if !p.Accepted() || prop.result == nil {
 		return // Execute returns NotLeaderError
 	}
 	l.pending[p.Index] = waiter{

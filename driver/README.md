@@ -26,12 +26,15 @@ Only the event loop accesses the Raft core. It batches queued inputs and persist
 
 | API                                                    | Role                                                                          |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| `New(id, peers, storage, transport, machine, opts...)` | Restore and start a `*D`.                                                     |
-| `D.Execute(ctx, command)`                              | Replicate, apply and return the local result. No automatic leader forwarding. |
-| `D.Deliver(ctx, payload)`                              | Receive peer traffic from your transport.                                     |
-| `D.Transfer(ctx, to)`                                  | Ask the leader to hand leadership to `to`; returns once queued.               |
-| `D.Status()`                                           | Read the local durable-state view; it may be stale.                           |
-| `D.Done()` / `D.Stop()`                                | Observe shutdown / stop, wait and return any fatal error.                     |
+| `New(id, storage, transport, machine, opts...)`        | Restore and start a `*D`.                                                               |
+| `D.Propose(ctx, command)` / `Proposal.Wait(ctx)`       | Replicate, apply and return the local result. No automatic leader forwarding.           |
+| `D.ReadIndex(ctx)`                                     | Confirm leadership with a quorum and wait until applied; local reads are linearizable.  |
+| `D.WaitApplied(ctx, index)`                            | Block until the state machine has applied at least `index`.                             |
+| `D.AddMember(ctx, node)` / `D.RemoveMember(ctx, node)` | Propose a cluster membership change.                                                    |
+| `D.Deliver(ctx, payload)`                              | Receive peer traffic from your transport.                                               |
+| `D.Transfer(ctx, to)`                                  | Ask the leader to hand leadership to `to`; returns once queued.                         |
+| `D.Status()`                                           | Read the local durable-state view; it may be stale.                                     |
+| `D.Done()` / `D.Stop()`                                | Observe shutdown / stop, wait and return any fatal error.                               |
 
 Adapters:
 

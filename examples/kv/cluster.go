@@ -193,8 +193,11 @@ func (c *cluster) onLeader(ctx context.Context, fn func(*driver.D) error) error 
 func (c *cluster) Execute(ctx context.Context, cmd []byte) ([]byte, error) {
 	var out []byte
 	err := c.onLeader(ctx, func(d *driver.D) error {
-		var err error
-		out, err = d.Execute(ctx, cmd)
+		p, err := d.Propose(ctx, cmd)
+		if err != nil {
+			return err
+		}
+		out, err = p.Wait(ctx)
 		return err
 	})
 	return out, err
@@ -206,7 +209,11 @@ func (c *cluster) ExecuteOn(ctx context.Context, id core.NodeID, cmd []byte) ([]
 	if d == nil {
 		return nil, fmt.Errorf("node %d: %w", id, errNodeDown)
 	}
-	return d.Execute(ctx, cmd)
+	p, err := d.Propose(ctx, cmd)
+	if err != nil {
+		return nil, err
+	}
+	return p.Wait(ctx)
 }
 
 // Transfer asks the leader to hand over to to, then waits until to leads or ctx is done.
