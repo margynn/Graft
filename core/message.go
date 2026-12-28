@@ -17,21 +17,11 @@ type Entry struct {
 	Content EntryData
 }
 
-type EntryType uint8
-
-const (
-	EntryInvalid EntryType = iota
-	EntryTypeNoop
-	EntryTypePropose
-	EntryTypeConfig
-)
-
 // EntryData is the content of the log entry.
-// Sealed sum type; encoders switch on Type().
+// Sealed sum type; encoders switch on the concrete type.
 //
 //sumtype:decl
 type EntryData interface {
-	Type() EntryType
 	isEntry()
 }
 
@@ -45,64 +35,15 @@ type EntryConfig struct {
 	Config Config
 }
 
-func (EntryNoop) Type() EntryType    { return EntryTypeNoop }
-func (EntryPropose) Type() EntryType { return EntryTypePropose }
-func (EntryConfig) Type() EntryType  { return EntryTypeConfig }
-
 func (EntryNoop) isEntry()    {}
 func (EntryPropose) isEntry() {}
 func (EntryConfig) isEntry()  {}
 
-// MessageType identifies a message on the wire. Values are part of the encoding
-// contract: append only, never reorder or reuse.
-type MessageType uint8
-
-const (
-	MsgInvalid MessageType = iota // zero value, never sent
-	MsgRequestVote
-	MsgRequestVoteResponse
-	MsgPreVote
-	MsgPreVoteResponse
-	MsgAppendEntries
-	MsgAppendEntriesResponse
-	MsgTimeoutNow      // thesis §3.10, leadership transfer
-	MsgInstallSnapshot // §7
-	MsgInstallSnapshotResponse
-)
-
-func (t MessageType) String() string {
-	switch t {
-	case MsgInvalid:
-		return "Invalid"
-	case MsgRequestVote:
-		return "RequestVote"
-	case MsgRequestVoteResponse:
-		return "RequestVoteResponse"
-	case MsgPreVote:
-		return "PreVote"
-	case MsgPreVoteResponse:
-		return "PreVoteResponse"
-	case MsgAppendEntries:
-		return "AppendEntries"
-	case MsgAppendEntriesResponse:
-		return "AppendEntriesResponse"
-	case MsgTimeoutNow:
-		return "TimeoutNow"
-	case MsgInstallSnapshot:
-		return "InstallSnapshot"
-	case MsgInstallSnapshotResponse:
-		return "InstallSnapshotResponse"
-	default:
-		return "unknown"
-	}
-}
-
 // Message is the content exchanged between nodes: one of the Raft RPCs or their responses.
-// Sealed sum type; encoders switch on Type().
+// Sealed sum type; encoders switch on the concrete type.
 //
 //sumtype:decl
 type Message interface {
-	Type() MessageType
 	// term is used for the higher-term rule (§5.1).
 	term() Term
 	isMessage()
@@ -206,16 +147,6 @@ type InstallSnapshotResponse struct {
 	Term              Term
 	LastIncludedIndex Index
 }
-
-func (*RequestVote) Type() MessageType             { return MsgRequestVote }
-func (*RequestVoteResponse) Type() MessageType     { return MsgRequestVoteResponse }
-func (*PreVote) Type() MessageType                 { return MsgPreVote }
-func (*PreVoteResponse) Type() MessageType         { return MsgPreVoteResponse }
-func (*AppendEntries) Type() MessageType           { return MsgAppendEntries }
-func (*AppendEntriesResponse) Type() MessageType   { return MsgAppendEntriesResponse }
-func (*TimeoutNow) Type() MessageType              { return MsgTimeoutNow }
-func (*InstallSnapshot) Type() MessageType         { return MsgInstallSnapshot }
-func (*InstallSnapshotResponse) Type() MessageType { return MsgInstallSnapshotResponse }
 
 func (*RequestVote) isMessage()             {}
 func (*RequestVoteResponse) isMessage()     {}

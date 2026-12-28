@@ -19,9 +19,9 @@ const ElectionTicks = 10
 
 // Errors returned by NewNode.
 var (
-	ErrInvalidID      = errors.New("graft: invalid node id")
-	ErrInvalidPeers   = errors.New("graft: invalid peers")
-	ErrInvalidEntries = errors.New("graft: invalid entries")
+	errInvalidID      = errors.New("graft: invalid node id")
+	errInvalidPeers   = errors.New("graft: invalid peers")
+	errInvalidEntries = errors.New("graft: invalid entries")
 )
 
 // Node is a Raft node. Not safe for concurrent use.
@@ -97,18 +97,18 @@ func NewNode(id NodeID, opts ...Option) (*Node, error) {
 // validateConfig checks id is not None and Voters/Learners hold distinct non-None ids.
 func validateConfig(id NodeID, cfg Config) error {
 	if id == None {
-		return fmt.Errorf("%w: %d is reserved (None)", ErrInvalidID, id)
+		return fmt.Errorf("%w: %d is reserved (None)", errInvalidID, id)
 	}
 	seen := make(map[NodeID]bool, len(cfg.Voters)+len(cfg.Learners))
 	for _, p := range cfg.Voters {
 		if p == None || seen[p] {
-			return fmt.Errorf("%w: %d is None or duplicated", ErrInvalidPeers, p)
+			return fmt.Errorf("%w: %d is None or duplicated", errInvalidPeers, p)
 		}
 		seen[p] = true
 	}
 	for _, p := range cfg.Learners {
 		if p == None || seen[p] {
-			return fmt.Errorf("%w: %d is None or duplicated", ErrInvalidPeers, p)
+			return fmt.Errorf("%w: %d is None or duplicated", errInvalidPeers, p)
 		}
 		seen[p] = true
 	}
@@ -125,7 +125,7 @@ func (o *options) validateRestore() error {
 			e.Term > o.persist.Term {
 			return fmt.Errorf(
 				"%w: entry %d (index %d, term %d)",
-				ErrInvalidEntries,
+				errInvalidEntries,
 				i,
 				e.Index,
 				e.Term,
@@ -133,7 +133,7 @@ func (o *options) validateRestore() error {
 		}
 	}
 	if last := o.persist.SnapshotIndex + Index(len(o.persist.Entries)); o.commit > last {
-		return fmt.Errorf("%w: commit %d beyond last entry %d", ErrInvalidEntries, o.commit, last)
+		return fmt.Errorf("%w: commit %d beyond last entry %d", errInvalidEntries, o.commit, last)
 	}
 	return nil
 }

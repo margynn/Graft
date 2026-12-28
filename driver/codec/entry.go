@@ -7,6 +7,16 @@ import (
 	"github.com/margynn/graft/core"
 )
 
+// entryType identifies a log entry on the wire. Append only, never reorder or reuse.
+type entryType uint8
+
+const (
+	entryInvalid entryType = iota
+	entryTypeNoop
+	entryTypePropose
+	entryTypeConfig
+)
+
 // appendEntries appends entries, count-prefixed.
 func appendEntries(b []byte, entries []core.Entry) []byte {
 	// Wire format:
@@ -57,14 +67,15 @@ func appendEntry(b []byte, entry core.Entry) []byte {
 	//
 	b = binary.AppendUvarint(b, uint64(entry.Index))
 	b = binary.AppendUvarint(b, uint64(entry.Term))
-	b = append(b, byte(entry.Content.Type()))
 
 	switch e := entry.Content.(type) {
 	case core.EntryNoop:
-		// no body
+		b = append(b, byte(entryTypeNoop))
 	case core.EntryConfig:
+		b = append(b, byte(entryTypeConfig))
 		b = appendConfig(b, e.Config)
 	case core.EntryPropose:
+		b = append(b, byte(entryTypePropose))
 		b = appendBlob(b, e.Data)
 	default:
 		panic(fmt.Sprintf("codec: encode unknown entry %T", e))
@@ -79,12 +90,12 @@ func decodeEntry(b *[]byte) core.Entry {
 	term := uvarint(b)
 
 	var content core.EntryData
-	switch typ := core.EntryType(u8(b)); typ {
-	case core.EntryTypeNoop:
+	switch typ := entryType(u8(b)); typ {
+	case entryTypeNoop:
 		content = core.EntryNoop{}
-	case core.EntryTypeConfig:
+	case entryTypeConfig:
 		content = core.EntryConfig{Config: decodeConfig(b)}
-	case core.EntryTypePropose:
+	case entryTypePropose:
 		content = core.EntryPropose{Data: blob(b)}
 	default:
 		panic(fmt.Sprintf("invalid entry type %d", typ))

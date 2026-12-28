@@ -69,10 +69,10 @@ func TestNewNodeValidation(t *testing.T) {
 	}{
 		{name: "ok", id: 1, peers: []NodeID{2, 3}},
 		{name: "single node", id: 1},
-		{name: "none id", id: None, peers: []NodeID{2}, want: ErrInvalidID},
-		{name: "none peer", id: 1, peers: []NodeID{None}, want: ErrInvalidPeers},
+		{name: "none id", id: None, peers: []NodeID{2}, want: errInvalidID},
+		{name: "none peer", id: 1, peers: []NodeID{None}, want: errInvalidPeers},
 		{name: "self in voters", id: 1, peers: []NodeID{1, 2}},
-		{name: "duplicated peer", id: 1, peers: []NodeID{2, 2}, want: ErrInvalidPeers},
+		{name: "duplicated peer", id: 1, peers: []NodeID{2, 2}, want: errInvalidPeers},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -163,8 +163,8 @@ func TestNewNodeInvalidEntries(t *testing.T) {
 			t.Parallel()
 
 			_, err := NewNode(1, WithState(&Persist{Term: 2, Entries: tt.entries}))
-			if !errors.Is(err, ErrInvalidEntries) {
-				t.Fatalf("err=%v, want %v", err, ErrInvalidEntries)
+			if !errors.Is(err, errInvalidEntries) {
+				t.Fatalf("err=%v, want %v", err, errInvalidEntries)
 			}
 		})
 	}
@@ -198,8 +198,8 @@ func TestNewNodeCommitIndex(t *testing.T) {
 				WithAppliedIndex(tt.commit),
 			)
 			if tt.wantErr {
-				if !errors.Is(err, ErrInvalidEntries) {
-					t.Fatalf("err=%v, want %v", err, ErrInvalidEntries)
+				if !errors.Is(err, errInvalidEntries) {
+					t.Fatalf("err=%v, want %v", err, errInvalidEntries)
 				}
 				return
 			}
@@ -252,8 +252,8 @@ func TestNewNodeRestoreSnapshot(t *testing.T) {
 				WithAppliedIndex(tt.applied),
 			)
 			if tt.wantErr {
-				if !errors.Is(err, ErrInvalidEntries) {
-					t.Fatalf("err=%v, want %v", err, ErrInvalidEntries)
+				if !errors.Is(err, errInvalidEntries) {
+					t.Fatalf("err=%v, want %v", err, errInvalidEntries)
 				}
 				return
 			}
