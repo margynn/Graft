@@ -12,7 +12,7 @@ func (n *nodeState) onReadIndex(in *ReadIndex) []Output {
 			},
 		}
 	}
-	// leader must have commited noop for the current term
+	// leader must have committed noop for the current term
 	if n.persistent.log.termAt(n.volatile.commitIndex) != n.persistent.currentTerm {
 		return []Output{
 			&Result{

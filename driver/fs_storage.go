@@ -1,4 +1,4 @@
-package main
+package driver
 
 import (
 	"bytes"
@@ -10,32 +10,27 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/margynn/graft/driver"
 )
 
-// store keeps one file per key in dir, hex-encoded text (inspectable with cat). Put is
-// atomic and durable (see writeAtomic).
-type store struct {
+// Example implementation of Storage interface.
+type FSStorage struct {
 	dir string
 }
 
-var _ driver.Storage = (*store)(nil)
-
-func newStore(dir string) (*store, error) {
+func NewFSStorage(dir string) (Storage, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir %s: %w", dir, err)
 	}
-	return &store{dir: dir}, nil
+	return &FSStorage{dir: dir}, nil
 }
 
 // file maps a key to its file: "seg/0001" -> "seg%2F0001".
-func (s *store) file(key string) string {
+func (s *FSStorage) file(key string) string {
 	return filepath.Join(s.dir, url.PathEscape(key))
 }
 
 // Get implements [driver.Storage].
-func (s *store) Get(_ context.Context, key string) ([]byte, error) {
+func (s *FSStorage) Get(_ context.Context, key string) ([]byte, error) {
 	b, err := os.ReadFile(s.file(key))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil // absent, as driver.Storage requires
@@ -51,7 +46,7 @@ func (s *store) Get(_ context.Context, key string) ([]byte, error) {
 }
 
 // List implements [driver.Storage].
-func (s *store) List(_ context.Context) ([]string, error) {
+func (s *FSStorage) List(_ context.Context) ([]string, error) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", s.dir, err)
@@ -71,12 +66,12 @@ func (s *store) List(_ context.Context) ([]string, error) {
 }
 
 // Put implements [driver.Storage].
-func (s *store) Put(_ context.Context, key string, value []byte) error {
+func (s *FSStorage) Put(_ context.Context, key string, value []byte) error {
 	return writeAtomic(s.file(key), []byte(hex.EncodeToString(value)+"\n"))
 }
 
 // Delete implements [driver.Storage].
-func (s *store) Delete(ctx context.Context, key string) error {
+func (s *FSStorage) Delete(ctx context.Context, key string) error {
 	err := os.Remove(s.file(key))
 	if err == nil || errors.Is(err, os.ErrNotExist) {
 		return nil

@@ -79,20 +79,19 @@ func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesRespons
 		return nil
 	}
 
-	n.ackReads(l, from, m.ReadSeq)
+	out := n.ackReads(l, from, m.ReadSeq)
 
 	if m.Success {
 		n.confirm(l, from, m.MatchIndex)
 		if from == l.transferee { // Retry transfer when matchIndex equals lastIndex
-			return n.maybeSendTimeoutNow(l)
+			return append(out, n.maybeSendTimeoutNow(l)...)
 		}
-		return nil
+		return out
 	}
 
 	// Fast backoff: the leader turns the follower's hint into a retry index using its
 	// own log (retryIndex), then backoff clamps it to safe bounds. A rejection
 	// without hint (ConflictIndex 0) falls back to just after the confirmed prefix.
-	var out []Output
 	retry := n.persistent.log.retryIndex(m.ConflictIndex, m.ConflictTerm)
 	if l.backoff(from, retry) {
 		// Retry only after a real backoff, avoiding a rejection loop at the

@@ -57,7 +57,7 @@ func (n *nodeState) step(in Input) []Output {
 	// Reject pending reads if the leader stepped down.
 	if preLeader != nil && n.role != preLeader {
 		for _, r := range preLeader.pendingReads {
-			out = append(out, &Result{ID: r.id, Leader: n.lead})
+			out = append(out, &Result{ID: r.id, Index: 0, Term: 0, Leader: n.lead})
 		}
 	}
 

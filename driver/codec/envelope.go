@@ -135,7 +135,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 		b = binary.AppendUvarint(b, uint64(m.PrevLogTerm))
 		b = binary.AppendUvarint(b, uint64(m.LeaderCommit))
 		b = appendEntries(b, m.Entries)
-		b = binary.AppendUvarint(b, uint64(m.ReadSeq))
+		b = binary.AppendUvarint(b, m.ReadSeq)
 
 	case *core.AppendEntriesResponse:
 		b = binary.AppendUvarint(b, uint64(m.Term))
@@ -143,7 +143,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 		b = binary.AppendUvarint(b, uint64(m.MatchIndex))
 		b = binary.AppendUvarint(b, uint64(m.ConflictTerm))
 		b = binary.AppendUvarint(b, uint64(m.ConflictIndex))
-		b = binary.AppendUvarint(b, uint64(m.ReadSeq))
+		b = binary.AppendUvarint(b, m.ReadSeq)
 
 	case *core.TimeoutNow:
 		b = binary.AppendUvarint(b, uint64(m.Term))
