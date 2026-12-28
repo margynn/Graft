@@ -150,6 +150,7 @@ type PreVoteResponse struct {
 // heartbeat (§5.3).
 type AppendEntries struct {
 	Entries      []Entry
+	ReadSeq      uint64
 	Term         Term
 	PrevLogIndex Index
 	PrevLogTerm  Term
@@ -178,6 +179,7 @@ func (m *AppendEntries) hasContiguousEntries() bool {
 type AppendEntriesResponse struct {
 	Term       Term
 	Success    bool
+	ReadSeq    uint64
 	MatchIndex Index // on success: last index known to match the leader's log
 	// On a log mismatch only, 0 otherwise. ConflictTerm is the follower's term at
 	// PrevLogIndex (0 if its log is too short); ConflictIndex is the next nextIndex to

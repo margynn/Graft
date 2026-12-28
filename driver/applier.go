@@ -144,3 +144,21 @@ func (a *applier) restore(ctx context.Context, r *core.Restore) error {
 	a.gate.advance(a.applied)
 	return nil
 }
+
+func (g *appliedGate) wait(ctx context.Context, idx core.Index) error {
+	for {
+		g.mu.Lock()
+		if g.applied >= idx {
+			g.mu.Unlock()
+			return nil
+		}
+		ch := g.ch
+		g.mu.Unlock()
+
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}

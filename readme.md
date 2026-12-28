@@ -11,11 +11,11 @@ Features done:
 - snapshot / compaction
 - non voting replica / learners
 - membership change
+- quorum read
 
 Features planed:
 
 - optimistic replication
-- quorum read
 
 ---
 

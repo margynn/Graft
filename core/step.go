@@ -5,6 +5,7 @@ import "slices"
 // step applies in and returns the outputs to perform (see Node.Step).
 func (n *nodeState) step(in Input) []Output {
 	// State before step is executed.
+	preLeader, _ := n.role.(*leader)
 	preTerm := n.persistent.currentTerm
 	preVotedFor := n.persistent.votedFor
 	preCommitted := n.volatile.commitIndex
@@ -23,6 +24,9 @@ func (n *nodeState) step(in Input) []Output {
 
 	case *TransferLeadership:
 		out = n.onTransferLeadership(in.To)
+
+	case *ReadIndex:
+		out = n.onReadIndex(in)
 
 	case *Snapshotted:
 		out = n.onSnapshotted(in)
@@ -45,6 +49,18 @@ func (n *nodeState) step(in Input) []Output {
 	postCommitted := n.volatile.commitIndex
 	postSnapshot := n.persistent.log.snapshotIndex
 	entries := n.persistent.log.takeWritten()
+
+	// Reject all pending reads if node stepped down.
+	if preLeader != nil && n.role != preLeader {
+		for _, r := range preLeader.pendingReads {
+			out = append(out, &Result{
+				ID:     r.id,
+				Leader: n.lead,
+				Term:   0,
+				Index:  0,
+			})
+		}
+	}
 
 	// Apply committed config entries before Persist so the new Config is persisted first.
 	var committed []Entry

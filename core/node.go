@@ -283,6 +283,8 @@ func (n *nodeState) becomeLeader() {
 		nextIndex:     make(map[NodeID]Index, n.members.len()),
 		matchIndex:    make(map[NodeID]Index, n.members.len()),
 		recentActive:  make(map[NodeID]struct{}, n.members.len()),
+		readSeq:       0,
+		pendingReads:  make([]pendingRead, 0),
 	}
 	for p := range n.members.all() {
 		if p == n.id {

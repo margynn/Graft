@@ -35,6 +35,12 @@ type Propose struct {
 	Data []byte
 }
 
+// ReadIndex asks the leader for a linearizable read index (thesis §6.4): once leadership
+// is confirmed by a quorum, the caller can serve the read after applying up to that index.
+type ReadIndex struct {
+	ID uint64
+}
+
 // TransferLeadership asks the leader to hand over to To (thesis §3.10).
 type TransferLeadership struct {
 	To NodeID
@@ -56,11 +62,15 @@ type Restored struct {
 	Success bool
 }
 
+// AddMember asks the leader to add Node as a learner; it is promoted to voter once
+// caught up. Answered with Result.
 type AddMember struct {
 	ID   uint64
 	Node NodeID
 }
 
+// RemoveMember asks the leader to remove Node from the cluster configuration.
+// Answered with Result.
 type RemoveMember struct {
 	ID   uint64
 	Node NodeID
@@ -69,6 +79,7 @@ type RemoveMember struct {
 func (*Tick) isInput()               {}
 func (*Receive) isInput()            {}
 func (*Propose) isInput()            {}
+func (*ReadIndex) isInput()          {}
 func (*TransferLeadership) isInput() {}
 func (*Snapshotted) isInput()        {}
 func (*Restored) isInput()           {}
@@ -84,6 +95,7 @@ type Output interface {
 	isOutput()
 }
 
+// Config is the cluster membership: voting members and non-voting learners.
 type Config struct {
 	Voters   []NodeID
 	Learners []NodeID

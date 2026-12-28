@@ -48,6 +48,15 @@ type leader struct {
 	nextIndex     map[NodeID]Index
 	matchIndex    map[NodeID]Index
 	recentActive  map[NodeID]struct{}
+	readSeq       uint64
+	pendingReads  []pendingRead
+}
+
+type pendingRead struct {
+	id    uint64
+	index Index
+	seq   uint64
+	acks  map[NodeID]struct{}
 }
 
 // acknowledge records a valid confirmation from a known peer. Delayed or

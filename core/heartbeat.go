@@ -12,13 +12,13 @@ func (n *nodeState) heartbeat() []Output {
 		if p == n.id {
 			continue
 		}
-		out = append(out, n.sendAppendEntries(p, l.nextIndex[p]))
+		out = append(out, n.sendAppendEntries(p, l.nextIndex[p], l.readSeq))
 	}
 	return out
 }
 
 // sendAppendEntries builds a replication request starting at next for one peer.
-func (n *nodeState) sendAppendEntries(to NodeID, next Index) Output {
+func (n *nodeState) sendAppendEntries(to NodeID, next Index, readSeq uint64) Output {
 	if next == 0 || next > n.persistent.log.lastIndex()+1 {
 		panic("graft: follower nextIndex out of bounds")
 	}
@@ -34,6 +34,7 @@ func (n *nodeState) sendAppendEntries(to NodeID, next Index) Output {
 	prev := next - 1
 	message := AppendEntries{
 		Entries:      n.persistent.log.entriesFrom(next, n.maxBytePerMsg),
+		ReadSeq:      readSeq,
 		Term:         n.persistent.currentTerm,
 		PrevLogIndex: prev,
 		PrevLogTerm:  n.persistent.log.termAt(prev),
@@ -54,6 +55,7 @@ func (n *nodeState) onAppendEntries(from NodeID, m *AppendEntries) []Output {
 			n.send(from, &AppendEntriesResponse{
 				Term:          n.persistent.currentTerm,
 				Success:       false,
+				ReadSeq:       0,
 				MatchIndex:    0,
 				ConflictTerm:  0,
 				ConflictIndex: 0,
@@ -77,6 +79,8 @@ func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesRespons
 		return nil
 	}
 
+	n.ackReads(l, from, m.ReadSeq)
+
 	if m.Success {
 		n.confirm(l, from, m.MatchIndex)
 		if from == l.transferee { // Retry transfer when matchIndex equals lastIndex
@@ -93,7 +97,7 @@ func (n *nodeState) onAppendEntriesResponse(from NodeID, m *AppendEntriesRespons
 	if l.backoff(from, retry) {
 		// Retry only after a real backoff, avoiding a rejection loop at the
 		// lower bound. Delayed rejections may cause redundant retransmission.
-		out = append(out, n.sendAppendEntries(from, l.nextIndex[from]))
+		out = append(out, n.sendAppendEntries(from, l.nextIndex[from], l.readSeq))
 	}
 	return out
 }

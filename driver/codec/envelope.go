@@ -38,6 +38,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 	//       prevLogTerm:uvarint
 	//       leaderCommit:uvarint
 	//       entries (see appendEntries)
+	//       readSeq:uvarint
 	//
 	//     AppendEntriesResponse
 	//       term:uvarint
@@ -45,6 +46,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 	//       matchIndex:uvarint
 	//       conflictTerm:uvarint
 	//       conflictIndex:uvarint
+	//       readSeq:uvarint
 	//
 	//     TimeoutNow
 	//       term:uvarint
@@ -92,6 +94,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 		b = binary.AppendUvarint(b, uint64(m.PrevLogTerm))
 		b = binary.AppendUvarint(b, uint64(m.LeaderCommit))
 		b = appendEntries(b, m.Entries)
+		b = binary.AppendUvarint(b, uint64(m.ReadSeq))
 
 	case *core.AppendEntriesResponse:
 		b = binary.AppendUvarint(b, uint64(m.Term))
@@ -99,6 +102,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 		b = binary.AppendUvarint(b, uint64(m.MatchIndex))
 		b = binary.AppendUvarint(b, uint64(m.ConflictTerm))
 		b = binary.AppendUvarint(b, uint64(m.ConflictIndex))
+		b = binary.AppendUvarint(b, uint64(m.ReadSeq))
 
 	case *core.TimeoutNow:
 		b = binary.AppendUvarint(b, uint64(m.Term))
@@ -171,12 +175,14 @@ func decodeEnvelope(b *[]byte) core.Envelope {
 		prevLogTerm := uvarint(b)
 		leaderCommit := uvarint(b)
 		entries := decodeEntries(b)
+		readSeq := uvarint(b)
 		message = &core.AppendEntries{
 			Term:         core.Term(term),
 			PrevLogIndex: core.Index(prevLogIndex),
 			PrevLogTerm:  core.Term(prevLogTerm),
 			LeaderCommit: core.Index(leaderCommit),
 			Entries:      entries,
+			ReadSeq:      readSeq,
 		}
 
 	case core.MsgAppendEntriesResponse:
@@ -185,12 +191,14 @@ func decodeEnvelope(b *[]byte) core.Envelope {
 		matchIndex := uvarint(b)
 		conflictTerm := uvarint(b)
 		conflictIndex := uvarint(b)
+		readSeq := uvarint(b)
 		message = &core.AppendEntriesResponse{
 			Term:          core.Term(term),
 			Success:       success,
 			MatchIndex:    core.Index(matchIndex),
 			ConflictTerm:  core.Term(conflictTerm),
 			ConflictIndex: core.Index(conflictIndex),
+			ReadSeq:       readSeq,
 		}
 
 	case core.MsgTimeoutNow:

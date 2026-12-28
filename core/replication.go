@@ -49,6 +49,7 @@ func (n *nodeState) appendEntries(m *AppendEntries) AppendEntriesResponse {
 
 	return AppendEntriesResponse{
 		Term:          n.persistent.currentTerm,
+		ReadSeq:       m.ReadSeq,
 		Success:       true,
 		MatchIndex:    m.PrevLogIndex + Index(len(m.Entries)),
 		ConflictTerm:  0,
