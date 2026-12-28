@@ -54,7 +54,7 @@ func (n *nodeState) onRemoveMember(in *RemoveMember) []Output {
 func (n *nodeState) hasPendingConfig() bool {
 	commit := n.volatile.commitIndex
 	for _, e := range n.persistent.log.fromIndex(commit + 1) {
-		if e.Content.Type() == EntryTypeConfig {
+		if _, ok := e.Content.(EntryConfig); ok {
 			return true
 		}
 	}

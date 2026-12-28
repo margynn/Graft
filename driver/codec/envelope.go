@@ -7,6 +7,47 @@ import (
 	"github.com/margynn/graft/core"
 )
 
+// messageType identifies a message on the wire. Append only, never reorder or reuse.
+type messageType uint8
+
+const (
+	msgInvalid messageType = iota
+	msgRequestVote
+	msgRequestVoteResponse
+	msgPreVote
+	msgPreVoteResponse
+	msgAppendEntries
+	msgAppendEntriesResponse
+	msgTimeoutNow
+	msgInstallSnapshot
+	msgInstallSnapshotResponse
+)
+
+func messageTag(m core.Message) messageType {
+	switch m.(type) {
+	case *core.RequestVote:
+		return msgRequestVote
+	case *core.RequestVoteResponse:
+		return msgRequestVoteResponse
+	case *core.PreVote:
+		return msgPreVote
+	case *core.PreVoteResponse:
+		return msgPreVoteResponse
+	case *core.AppendEntries:
+		return msgAppendEntries
+	case *core.AppendEntriesResponse:
+		return msgAppendEntriesResponse
+	case *core.TimeoutNow:
+		return msgTimeoutNow
+	case *core.InstallSnapshot:
+		return msgInstallSnapshot
+	case *core.InstallSnapshotResponse:
+		return msgInstallSnapshotResponse
+	default:
+		panic(fmt.Sprintf("codec: encode unknown message %T", m))
+	}
+}
+
 // Envelope carries a core message.
 type Envelope struct{ core.Envelope }
 
@@ -38,6 +79,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 	//       prevLogTerm:uvarint
 	//       leaderCommit:uvarint
 	//       entries (see appendEntries)
+	//       readSeq:uvarint
 	//
 	//     AppendEntriesResponse
 	//       term:uvarint
@@ -45,6 +87,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 	//       matchIndex:uvarint
 	//       conflictTerm:uvarint
 	//       conflictIndex:uvarint
+	//       readSeq:uvarint
 	//
 	//     TimeoutNow
 	//       term:uvarint
@@ -63,7 +106,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 	if env.Message == nil {
 		panic("codec: encode envelope without message")
 	}
-	b = append(b, byte(env.Message.Type()))
+	b = append(b, byte(messageTag(env.Message)))
 	b = binary.AppendUvarint(b, uint64(env.From))
 	b = binary.AppendUvarint(b, uint64(env.To))
 
@@ -92,6 +135,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 		b = binary.AppendUvarint(b, uint64(m.PrevLogTerm))
 		b = binary.AppendUvarint(b, uint64(m.LeaderCommit))
 		b = appendEntries(b, m.Entries)
+		b = binary.AppendUvarint(b, m.ReadSeq)
 
 	case *core.AppendEntriesResponse:
 		b = binary.AppendUvarint(b, uint64(m.Term))
@@ -99,6 +143,7 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 		b = binary.AppendUvarint(b, uint64(m.MatchIndex))
 		b = binary.AppendUvarint(b, uint64(m.ConflictTerm))
 		b = binary.AppendUvarint(b, uint64(m.ConflictIndex))
+		b = binary.AppendUvarint(b, m.ReadSeq)
 
 	case *core.TimeoutNow:
 		b = binary.AppendUvarint(b, uint64(m.Term))
@@ -123,13 +168,13 @@ func appendEnvelope(b []byte, env core.Envelope) []byte {
 // decodeEnvelope decodes an envelope (see appendEnvelope) and advances b past it. It
 // panics on invalid input.
 func decodeEnvelope(b *[]byte) core.Envelope {
-	msgType := core.MessageType(u8(b))
+	msgType := messageType(u8(b))
 	from := uvarint(b)
 	to := uvarint(b)
 
 	var message core.Message
 	switch msgType {
-	case core.MsgRequestVote:
+	case msgRequestVote:
 		term := uvarint(b)
 		lastLogIndex := uvarint(b)
 		lastLogTerm := uvarint(b)
@@ -139,7 +184,7 @@ func decodeEnvelope(b *[]byte) core.Envelope {
 			LastLogTerm:  core.Term(lastLogTerm),
 		}
 
-	case core.MsgRequestVoteResponse:
+	case msgRequestVoteResponse:
 		term := uvarint(b)
 		voteGranted := boolean(b)
 		message = &core.RequestVoteResponse{
@@ -147,7 +192,7 @@ func decodeEnvelope(b *[]byte) core.Envelope {
 			VoteGranted: voteGranted,
 		}
 
-	case core.MsgPreVote:
+	case msgPreVote:
 		term := uvarint(b)
 		lastLogIndex := uvarint(b)
 		lastLogTerm := uvarint(b)
@@ -157,7 +202,7 @@ func decodeEnvelope(b *[]byte) core.Envelope {
 			LastLogTerm:  core.Term(lastLogTerm),
 		}
 
-	case core.MsgPreVoteResponse:
+	case msgPreVoteResponse:
 		term := uvarint(b)
 		voteGranted := boolean(b)
 		message = &core.PreVoteResponse{
@@ -165,39 +210,43 @@ func decodeEnvelope(b *[]byte) core.Envelope {
 			VoteGranted: voteGranted,
 		}
 
-	case core.MsgAppendEntries:
+	case msgAppendEntries:
 		term := uvarint(b)
 		prevLogIndex := uvarint(b)
 		prevLogTerm := uvarint(b)
 		leaderCommit := uvarint(b)
 		entries := decodeEntries(b)
+		readSeq := uvarint(b)
 		message = &core.AppendEntries{
 			Term:         core.Term(term),
 			PrevLogIndex: core.Index(prevLogIndex),
 			PrevLogTerm:  core.Term(prevLogTerm),
 			LeaderCommit: core.Index(leaderCommit),
 			Entries:      entries,
+			ReadSeq:      readSeq,
 		}
 
-	case core.MsgAppendEntriesResponse:
+	case msgAppendEntriesResponse:
 		term := uvarint(b)
 		success := boolean(b)
 		matchIndex := uvarint(b)
 		conflictTerm := uvarint(b)
 		conflictIndex := uvarint(b)
+		readSeq := uvarint(b)
 		message = &core.AppendEntriesResponse{
 			Term:          core.Term(term),
 			Success:       success,
 			MatchIndex:    core.Index(matchIndex),
 			ConflictTerm:  core.Term(conflictTerm),
 			ConflictIndex: core.Index(conflictIndex),
+			ReadSeq:       readSeq,
 		}
 
-	case core.MsgTimeoutNow:
+	case msgTimeoutNow:
 		term := uvarint(b)
 		message = &core.TimeoutNow{Term: core.Term(term)}
 
-	case core.MsgInstallSnapshot:
+	case msgInstallSnapshot:
 		term := uvarint(b)
 		leaderID := uvarint(b)
 		lastIncludedIndex := uvarint(b)
@@ -211,7 +260,7 @@ func decodeEnvelope(b *[]byte) core.Envelope {
 			Config:            config,
 		}
 
-	case core.MsgInstallSnapshotResponse:
+	case msgInstallSnapshotResponse:
 		term := uvarint(b)
 		lastIncludedIndex := uvarint(b)
 		message = &core.InstallSnapshotResponse{
@@ -219,7 +268,7 @@ func decodeEnvelope(b *[]byte) core.Envelope {
 			LastIncludedIndex: core.Index(lastIncludedIndex),
 		}
 
-	default: // MsgInvalid or unknown
+	default: // msgInvalid or unknown
 		panic(fmt.Sprintf("unknown message type %d", msgType))
 	}
 

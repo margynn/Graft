@@ -2,13 +2,25 @@ package core
 
 import "slices"
 
+type hardState struct {
+	term     Term
+	votedFor NodeID
+	snapshot Index
+}
+
+func (n *nodeState) hardState() hardState {
+	return hardState{
+		term:     n.persistent.currentTerm,
+		votedFor: n.persistent.votedFor,
+		snapshot: n.persistent.log.snapshotIndex,
+	}
+}
+
 // step applies in and returns the outputs to perform (see Node.Step).
 func (n *nodeState) step(in Input) []Output {
-	// State before step is executed.
-	preTerm := n.persistent.currentTerm
-	preVotedFor := n.persistent.votedFor
+	pre := n.hardState()
 	preCommitted := n.volatile.commitIndex
-	preSnapshot := n.persistent.log.snapshotIndex
+	preLeader, _ := n.role.(*leader)
 
 	var out []Output
 	switch in := in.(type) {
@@ -23,6 +35,9 @@ func (n *nodeState) step(in Input) []Output {
 
 	case *TransferLeadership:
 		out = n.onTransferLeadership(in.To)
+
+	case *ReadIndex:
+		out = n.onReadIndex(in)
 
 	case *Snapshotted:
 		out = n.onSnapshotted(in)
@@ -39,19 +54,21 @@ func (n *nodeState) step(in Input) []Output {
 
 	n.advanceCommit() // single point: matchIndex or leader log may have changed
 
-	// State after step is executed.
-	postTerm := n.persistent.currentTerm
-	postVotedFor := n.persistent.votedFor
-	postCommitted := n.volatile.commitIndex
-	postSnapshot := n.persistent.log.snapshotIndex
+	// Reject pending reads if the leader stepped down.
+	if preLeader != nil && n.role != preLeader {
+		for _, r := range preLeader.pendingReads {
+			out = append(out, &Result{ID: r.id, Index: 0, Term: 0, Leader: n.lead})
+		}
+	}
+
 	entries := n.persistent.log.takeWritten()
 
 	// Apply committed config entries before Persist so the new Config is persisted first.
 	var committed []Entry
 	var configChanged bool
-	if postCommitted > preCommitted {
+	if n.volatile.commitIndex > preCommitted {
 		lo := max(preCommitted, n.persistent.log.snapshotIndex) // installed: applied by Restore
-		committed = n.persistent.log.between(lo, postCommitted)
+		committed = n.persistent.log.between(lo, n.volatile.commitIndex)
 		for _, e := range committed {
 			if c, ok := e.Content.(EntryConfig); ok {
 				n.persistent.config = c.Config
@@ -62,11 +79,7 @@ func (n *nodeState) step(in Input) []Output {
 
 	// Persist emitted first. MUST be stable on storage before responding to RPCs (Figure 2).
 	// Driver may rely on the order.
-	if postTerm != preTerm ||
-		postVotedFor != preVotedFor ||
-		entries != nil ||
-		postSnapshot != preSnapshot ||
-		configChanged {
+	if n.hardState() != pre || entries != nil || configChanged {
 		out = slices.Insert(out, 0, Output(&Persist{
 			Term:          n.persistent.currentTerm,
 			VotedFor:      n.persistent.votedFor,
@@ -78,9 +91,9 @@ func (n *nodeState) step(in Input) []Output {
 	}
 
 	// Last: the caller applies after persisting this Step (see Commit).
-	if postCommitted > preCommitted {
+	if n.volatile.commitIndex > preCommitted {
 		out = append(out, &Commit{
-			Index:   postCommitted,
+			Index:   n.volatile.commitIndex,
 			Entries: committed,
 		})
 		// After Commit: a Snapshot covers what the caller applied, Commit included.
@@ -129,10 +142,12 @@ func (n *nodeState) onReceive(env Envelope) []Output {
 		return nil
 	}
 	// Only configured peers may affect elections, replication, or the current term.
-	if !n.members.contains(env.From) &&
-		env.Message.Type() != MsgAppendEntries &&
-		env.Message.Type() != MsgInstallSnapshot {
-		return nil
+	if !n.members.contains(env.From) {
+		switch env.Message.(type) {
+		case *AppendEntries, *InstallSnapshot:
+		default:
+			return nil
+		}
 	}
 	// Higher term: step down. The leader, if any, is recorded by onAppendEntries.
 	if t := env.Message.term(); t > n.persistent.currentTerm {

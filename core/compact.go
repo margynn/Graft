@@ -67,7 +67,7 @@ func (n *nodeState) onInstallSnapshotResponse(from NodeID, m *InstallSnapshotRes
 		return nil
 	}
 	n.confirm(l, from, m.LastIncludedIndex)
-	return []Output{n.sendAppendEntries(from, l.nextIndex[from])}
+	return []Output{n.sendAppendEntries(from, l.nextIndex[from], 0)}
 }
 
 // onRestored completes an InstallSnapshot once the caller restored the state machine:

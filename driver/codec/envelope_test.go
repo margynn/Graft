@@ -125,11 +125,11 @@ func TestEnvelopeReencode(t *testing.T) {
 func TestEnvelopeCoversEveryType(t *testing.T) {
 	t.Parallel()
 
-	covered := map[core.MessageType]bool{}
+	covered := map[messageType]bool{}
 	for _, e := range envelopes {
-		covered[e.Message.Type()] = true
+		covered[messageTag(e.Message)] = true
 	}
-	for typ := core.MsgInvalid + 1; typ <= core.MsgInstallSnapshotResponse; typ++ {
+	for typ := msgInvalid + 1; typ <= msgInstallSnapshotResponse; typ++ {
 		if !covered[typ] {
 			t.Errorf("no round-trip case for message type %d", typ)
 		}
@@ -149,31 +149,31 @@ func TestDecodeEnvelopeInvalid(t *testing.T) {
 	}{
 		"truncated":      {b: valid[:len(valid)-1]},
 		"corrupted byte": {b: flipped},
-		"invalid type":   {b: appendIntegrityChecksum(header(uint64(core.MsgInvalid)))},
+		"invalid type":   {b: appendIntegrityChecksum(header(uint64(msgInvalid)))},
 		"unknown type": {
 			b: appendIntegrityChecksum(
-				append(header(uint64(core.MsgInstallSnapshotResponse)+1), 1),
+				append(header(uint64(msgInstallSnapshotResponse)+1), 1),
 			),
 		},
-		"missing body": {b: appendIntegrityChecksum(header(uint64(core.MsgTimeoutNow)))},
+		"missing body": {b: appendIntegrityChecksum(header(uint64(msgTimeoutNow)))},
 		"invalid bool": {
-			b: appendIntegrityChecksum(append(header(uint64(core.MsgRequestVoteResponse)), 1, 2)),
+			b: appendIntegrityChecksum(append(header(uint64(msgRequestVoteResponse)), 1, 2)),
 		},
 		"entry count beyond buffer": {
 			b: appendIntegrityChecksum(
-				append(header(uint64(core.MsgAppendEntries)), raw(1, 1, 1, 1, 1<<40)...),
+				append(header(uint64(msgAppendEntries)), raw(1, 1, 1, 1, 1<<40)...),
 			),
 		},
 		"entry data beyond buffer": {
 			b: appendIntegrityChecksum(
 				append(
-					header(uint64(core.MsgAppendEntries)),
+					header(uint64(msgAppendEntries)),
 					// term, prev, prevTerm, commit, count, then index, term, type, len 100
-					raw(1, 1, 1, 1, 1, 1, 1, uint64(core.EntryTypePropose), 100)...),
+					raw(1, 1, 1, 1, 1, 1, 1, uint64(entryTypePropose), 100)...),
 			),
 		},
 		"trailing bytes": {
-			b: appendIntegrityChecksum(append(header(uint64(core.MsgTimeoutNow)), 1, 0)),
+			b: appendIntegrityChecksum(append(header(uint64(msgTimeoutNow)), 1, 0)),
 		},
 	}
 	for name, tt := range tests {
@@ -224,7 +224,7 @@ func TestEncodeEnvelopeNilMessagePanics(t *testing.T) {
 // Invariant on generated messages: every valid envelope decodes, unchanged. Catches a
 // field forgotten, swapped or shifted on either side.
 func FuzzEnvelopeRoundTrip(f *testing.F) {
-	for typ := core.MsgInvalid + 1; typ <= core.MsgInstallSnapshotResponse; typ++ {
+	for typ := msgInvalid + 1; typ <= msgInstallSnapshotResponse; typ++ {
 		f.Add(
 			uint8(typ),
 			uint64(1),
@@ -238,7 +238,7 @@ func FuzzEnvelopeRoundTrip(f *testing.F) {
 		)
 	}
 	f.Fuzz(func(t *testing.T, typ uint8, from, to, a, b, c, d uint64, ok bool, data []byte) {
-		m := message(core.MessageType(typ), a, b, c, d, ok, data)
+		m := message(messageType(typ), a, b, c, d, ok, data)
 		if m == nil {
 			return
 		}
@@ -276,25 +276,25 @@ func FuzzDecodeEnvelope(f *testing.F) {
 }
 
 // message builds a message of type typ from fuzzed values, nil for an unknown type.
-func message(typ core.MessageType, a, b, c, d uint64, ok bool, data []byte) core.Message {
+func message(typ messageType, a, b, c, d uint64, ok bool, data []byte) core.Message {
 	switch typ {
-	case core.MsgRequestVote:
+	case msgRequestVote:
 		return &core.RequestVote{
 			Term:         core.Term(a),
 			LastLogIndex: core.Index(b),
 			LastLogTerm:  core.Term(c),
 		}
-	case core.MsgRequestVoteResponse:
+	case msgRequestVoteResponse:
 		return &core.RequestVoteResponse{Term: core.Term(a), VoteGranted: ok}
-	case core.MsgPreVote:
+	case msgPreVote:
 		return &core.PreVote{
 			Term:         core.Term(a),
 			LastLogIndex: core.Index(b),
 			LastLogTerm:  core.Term(c),
 		}
-	case core.MsgPreVoteResponse:
+	case msgPreVoteResponse:
 		return &core.PreVoteResponse{Term: core.Term(a), VoteGranted: ok}
-	case core.MsgAppendEntries:
+	case msgAppendEntries:
 		m := &core.AppendEntries{
 			Term:         core.Term(a),
 			PrevLogIndex: core.Index(b),
@@ -311,7 +311,7 @@ func message(typ core.MessageType, a, b, c, d uint64, ok bool, data []byte) core
 			}
 		}
 		return m
-	case core.MsgAppendEntriesResponse:
+	case msgAppendEntriesResponse:
 		return &core.AppendEntriesResponse{
 			Term:          core.Term(a),
 			Success:       ok,
@@ -319,16 +319,16 @@ func message(typ core.MessageType, a, b, c, d uint64, ok bool, data []byte) core
 			ConflictTerm:  core.Term(c),
 			ConflictIndex: core.Index(d),
 		}
-	case core.MsgTimeoutNow:
+	case msgTimeoutNow:
 		return &core.TimeoutNow{Term: core.Term(a)}
-	case core.MsgInstallSnapshot:
+	case msgInstallSnapshot:
 		return &core.InstallSnapshot{
 			Term:              core.Term(a),
 			LeaderID:          core.NodeID(b),
 			LastIncludedIndex: core.Index(c),
 			LastIncludedTerm:  core.Term(d),
 		}
-	case core.MsgInstallSnapshotResponse:
+	case msgInstallSnapshotResponse:
 		return &core.InstallSnapshotResponse{
 			Term:              core.Term(a),
 			LastIncludedIndex: core.Index(b),

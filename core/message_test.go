@@ -1,9 +1,6 @@
 package core
 
-import (
-	"math"
-	"testing"
-)
+import "testing"
 
 func TestAppendEntriesHasContiguousEntries(t *testing.T) {
 	t.Parallel()
@@ -102,42 +99,5 @@ func TestAppendEntriesHasContiguousEntries(t *testing.T) {
 				t.Errorf("hasContiguousEntries() = %v, want %v", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestMessageType(t *testing.T) {
-	t.Parallel()
-
-	for want, m := range map[MessageType]Message{
-		MsgRequestVote:           &RequestVote{},
-		MsgRequestVoteResponse:   &RequestVoteResponse{},
-		MsgPreVote:               &PreVote{},
-		MsgPreVoteResponse:       &PreVoteResponse{},
-		MsgAppendEntries:         &AppendEntries{},
-		MsgAppendEntriesResponse: &AppendEntriesResponse{},
-		MsgTimeoutNow:            &TimeoutNow{},
-	} {
-		if got := m.Type(); got != want {
-			t.Fatalf("%T.Type() = %s, want %s", m, got, want)
-		}
-	}
-}
-
-func TestMessageNames(t *testing.T) {
-	t.Parallel()
-	for m, want := range map[MessageType]string{
-		MsgInvalid:                 "Invalid",
-		MsgRequestVote:             "RequestVote",
-		MsgRequestVoteResponse:     "RequestVoteResponse",
-		MsgPreVote:                 "PreVote",
-		MsgPreVoteResponse:         "PreVoteResponse",
-		MsgAppendEntries:           "AppendEntries",
-		MsgAppendEntriesResponse:   "AppendEntriesResponse",
-		MsgTimeoutNow:              "TimeoutNow",
-		MessageType(math.MaxUint8): "unknown",
-	} {
-		if got := m.String(); got != want {
-			t.Fatalf("%v = %s, want %s", m, got, want)
-		}
 	}
 }

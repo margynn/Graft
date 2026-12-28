@@ -274,18 +274,6 @@ func (d *D) WaitApplied(ctx context.Context, index core.Index) error {
 	}
 }
 
-// Execute replicates command, applies it to the state machine and returns its result.
-// Business failures are part of the result. Errors:
-//   - *NotLeaderError, ErrProposalLost: never applied, safe to retry.
-//   - any other error (ctx, stop, fatal): outcome unknown, command may be applied.
-func (d *D) Execute(ctx context.Context, command []byte) ([]byte, error) {
-	p, err := d.Propose(ctx, command)
-	if err != nil {
-		return nil, err
-	}
-	return p.Wait(ctx)
-}
-
 // Transfer asks the node, if leader, to hand leadership to to. It returns once the
 // request is queued, not when the transfer completes: watch Status for the outcome.
 func (d *D) Transfer(ctx context.Context, to core.NodeID) error {
@@ -309,12 +297,47 @@ func (d *D) RemoveMember(ctx context.Context, node core.NodeID) (*Proposal, erro
 	return d.propose(ctx, id, "remove member", &core.RemoveMember{ID: id, Node: node})
 }
 
-func (d *D) propose(ctx context.Context, id uint64, op string, in core.Input) (*Proposal, error) {
+// ReadIndex confirms leadership with a quorum and waits until the state machine
+// has applied up to the read index. After it returns nil, local reads are linearizable.
+func (d *D) ReadIndex(ctx context.Context) error {
+	id := d.cmdID.Add(1)
+	res, err := d.request(ctx, id, "read index", &core.ReadIndex{ID: id}, nil)
+	if err != nil {
+		return err
+	}
+	return d.WaitApplied(ctx, res.Index)
+}
+
+func (d *D) propose(
+	ctx context.Context,
+	id uint64,
+	op string,
+	in core.Input,
+) (*Proposal, error) {
+	result := make(chan []byte, 1)
+	res, err := d.request(ctx, id, op, in, result)
+	if err != nil {
+		return nil, err
+	}
+	return &Proposal{
+		d:      d,
+		index:  res.Index,
+		result: result,
+	}, nil
+}
+
+func (d *D) request(
+	ctx context.Context,
+	id uint64,
+	op string,
+	in core.Input,
+	result chan []byte,
+) (*core.Result, error) {
 	p := proposal{
 		id:       id,
 		input:    in,
 		accepted: make(chan *core.Result, 1),
-		result:   make(chan []byte, 1),
+		result:   result,
 	}
 	select {
 	case d.proposec <- p:
@@ -329,7 +352,7 @@ func (d *D) propose(ctx context.Context, id uint64, op string, in core.Input) (*
 		if !res.Accepted() {
 			return nil, &NotLeaderError{Leader: res.Leader}
 		}
-		return &Proposal{d: d, index: res.Index, result: p.result}, nil
+		return res, nil
 	case <-ctx.Done():
 		return nil, fmt.Errorf("driver: %s: %w", op, ctx.Err())
 	case <-d.ctx.Done():

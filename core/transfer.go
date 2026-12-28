@@ -17,5 +17,5 @@ func (n *nodeState) maybeSendTimeoutNow(l *leader) []Output {
 	if l.matchIndex[to] == n.persistent.log.lastIndex() {
 		return []Output{n.send(to, &TimeoutNow{Term: n.persistent.currentTerm})}
 	}
-	return []Output{n.sendAppendEntries(to, l.nextIndex[to])}
+	return []Output{n.sendAppendEntries(to, l.nextIndex[to], l.readSeq)}
 }

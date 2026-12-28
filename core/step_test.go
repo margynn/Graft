@@ -205,9 +205,8 @@ func TestStepCheckQuorumIgnoresStaleResponse(t *testing.T) {
 
 type unknownMessage struct{}
 
-func (*unknownMessage) Type() MessageType { return MsgInvalid }
-func (*unknownMessage) term() Term        { return 0 }
-func (*unknownMessage) isMessage()        {}
+func (*unknownMessage) term() Term { return 0 }
+func (*unknownMessage) isMessage() {}
 
 func TestIgnoreUnknownMessageType(t *testing.T) {
 	t.Parallel()

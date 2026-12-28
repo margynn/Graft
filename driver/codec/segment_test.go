@@ -94,7 +94,7 @@ func TestDecodeSegmentInvalid(t *testing.T) {
 		"data beyond buffer": {
 			// term, vote, snapshot, count, then index, term, type=Propose, len 100
 			b: appendIntegrityChecksum(
-				uvarints(0, 0, 0, 0, 1, 1, 1, uint64(core.EntryTypePropose), 100),
+				uvarints(0, 0, 0, 0, 1, 1, 1, uint64(entryTypePropose), 100),
 			),
 		},
 		"trailing bytes": {

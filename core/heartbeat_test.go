@@ -399,7 +399,7 @@ func TestSendAppendEntriesPanicsOnNonContiguousLog(t *testing.T) {
 			t.Errorf("panic = %v, want non-contiguous log panic", got)
 		}
 	}()
-	n.sendAppendEntries(2, 2)
+	n.sendAppendEntries(2, 2, 0)
 }
 
 func TestAppendEntriesResponseIgnored(t *testing.T) {
@@ -491,7 +491,7 @@ func TestConflictHintCatchUp(t *testing.T) {
 
 	// Expected: prev=10 rejected (term 3 starts at 6), prev=5 rejected (term 2 starts
 	// at 3), prev=2 accepted. Without hints it would take 9 round trips.
-	request, _ := leaderNode.sendAppendEntries(2, l.nextIndex[2]).(*Send)
+	request, _ := leaderNode.sendAppendEntries(2, l.nextIndex[2], 0).(*Send)
 	rounds := 0
 	for request != nil {
 		rounds++

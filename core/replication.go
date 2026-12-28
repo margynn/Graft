@@ -11,6 +11,7 @@ func (n *nodeState) appendEntries(m *AppendEntries) AppendEntriesResponse {
 		return AppendEntriesResponse{
 			Term:          n.persistent.currentTerm,
 			Success:       false,
+			ReadSeq:       m.ReadSeq,
 			ConflictTerm:  conflictingTerm,
 			ConflictIndex: conflictingIndex,
 			MatchIndex:    0,
@@ -23,6 +24,7 @@ func (n *nodeState) appendEntries(m *AppendEntries) AppendEntriesResponse {
 		return AppendEntriesResponse{
 			Term:          n.persistent.currentTerm,
 			Success:       false,
+			ReadSeq:       m.ReadSeq,
 			MatchIndex:    0,
 			ConflictTerm:  0,
 			ConflictIndex: 0,
@@ -49,6 +51,7 @@ func (n *nodeState) appendEntries(m *AppendEntries) AppendEntriesResponse {
 
 	return AppendEntriesResponse{
 		Term:          n.persistent.currentTerm,
+		ReadSeq:       m.ReadSeq,
 		Success:       true,
 		MatchIndex:    m.PrevLogIndex + Index(len(m.Entries)),
 		ConflictTerm:  0,
